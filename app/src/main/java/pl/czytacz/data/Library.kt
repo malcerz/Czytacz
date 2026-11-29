@@ -28,21 +28,24 @@ class Library(private val context: Context) {
         catch (t: Throwable) { file.failWrite(stream); throw t }
     }
 
+    private fun readEntries(): List<BookEntry> {
+        val bytes = try { file.readFully() } catch (_: java.io.FileNotFoundException) { return emptyList() }
+        val arr = JSONArray(String(bytes, Charsets.UTF_8))
+        return (0 until arr.length()).map { fromJson(arr.getJSONObject(it)) }.sortedByDescending { it.lastOpened }
+    }
+
     @Synchronized
-    fun all(): List<BookEntry> {
-        return try {
-            val arr = JSONArray(String(file.readFully(), Charsets.UTF_8))
-            (0 until arr.length()).map { fromJson(arr.getJSONObject(it)) }.sortedByDescending { it.lastOpened }
-        } catch (_: Exception) {
-            emptyList()
-        }
+    fun all(): List<BookEntry> = try { readEntries() } catch (e: Exception) {
+        android.util.Log.e("Czytacz", "Library read failed", e)
+        emptyList()
     }
 
     fun get(uri: String): BookEntry? = all().firstOrNull { it.uri == uri }
 
     @Synchronized
     fun put(entry: BookEntry) {
-        val list = all().filterNot { it.uri == entry.uri } + entry
+        val entries = try { readEntries() } catch (e: Exception) { android.util.Log.e("Czytacz", "Library not overwritten", e); return }
+        val list = entries.filterNot { it.uri == entry.uri } + entry
         val arr = JSONArray()
         list.forEach { arr.put(toJson(it)) }
         write(arr.toString())
@@ -51,7 +54,8 @@ class Library(private val context: Context) {
     @Synchronized
     fun remove(uri: String) {
         val arr = JSONArray()
-        all().filterNot { it.uri == uri }.forEach { arr.put(toJson(it)) }
+        val entries = try { readEntries() } catch (e: Exception) { android.util.Log.e("Czytacz", "Library not overwritten", e); return }
+        entries.filterNot { it.uri == uri }.forEach { arr.put(toJson(it)) }
         write(arr.toString())
     }
 

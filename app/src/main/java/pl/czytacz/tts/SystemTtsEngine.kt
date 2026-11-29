@@ -35,9 +35,13 @@ class SystemTtsEngine(
         val engine = suspendCancellableCoroutine<TextToSpeech> { cont ->
             var created: TextToSpeech? = null
             created = TextToSpeech(context, { status ->
-                if (status == TextToSpeech.SUCCESS) cont.resume(created!!)
-                else cont.resumeWithException(IllegalStateException("Nie udało się uruchomić systemowego TTS"))
+                if (status == TextToSpeech.SUCCESS && created != null && cont.isActive) cont.resume(created!!)
+                else {
+                    created?.shutdown()
+                    if (cont.isActive) cont.resumeWithException(IllegalStateException("Nie udało się uruchomić systemowego TTS"))
+                }
             }, enginePackage?.takeIf { it.isNotEmpty() })
+            cont.invokeOnCancellation { created?.shutdown() }
         }
         tts = engine
         val pl = Locale.forLanguageTag("pl-PL")
@@ -105,8 +109,10 @@ class SystemTtsEngine(
             val engine = suspendCancellableCoroutine<TextToSpeech?> { cont ->
                 var created: TextToSpeech? = null
                 created = TextToSpeech(context, { status ->
-                    cont.resume(if (status == TextToSpeech.SUCCESS) created else null)
+                    if (status == TextToSpeech.SUCCESS && cont.isActive) cont.resume(created)
+                    else { created?.shutdown(); if (cont.isActive) cont.resume(null) }
                 }, enginePackage?.takeIf { it.isNotEmpty() })
+                cont.invokeOnCancellation { created?.shutdown() }
             } ?: return emptyList<TextToSpeech.EngineInfo>() to emptyList()
             return try {
                 val engines = engine.engines

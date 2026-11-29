@@ -138,8 +138,8 @@ class ReaderActivity : ComponentActivity() {
                             book = b,
                             pageView = pageView,
                             settings = readerSettings,
-                            speaking = speech.speaking,
-                            speechLoading = speech.loading,
+                            speaking = speech.speaking && speech.bookId == uri,
+                            speechLoading = speech.loading && speech.bookId == uri,
                             engineLabel = speech.engineLabel,
                             bookmarks = entry?.bookmarks ?: emptyList(),
                             onSettings = { s ->

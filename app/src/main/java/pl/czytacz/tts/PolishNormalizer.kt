@@ -66,7 +66,7 @@ object PolishNormalizer {
         return parts.joinToString(" ")
     }
 
-    private val numberRe = Regex("""\d+(?:[.,]\d+)?""")
+    private val numberRe = Regex("""(?<![\p{L}\p{N}])-?[0-9]+(?:[.,][0-9]+)?|[0-9]+(?:[.,][0-9]+)?""")
 
     /** Spoken form of one word (may contain punctuation around it). */
     fun word(w: String): String {
@@ -78,14 +78,16 @@ object PolishNormalizer {
         if (core != w) abbreviations[core.lowercase()]?.let { return it + w.substring(core.length) }
         if (!w.any { it.isDigit() }) return w
         return numberRe.replace(w) { m ->
-            val s = m.value
+            val negative = m.value.startsWith('-')
+            val s = m.value.removePrefix("-")
             val sep = s.indexOfFirst { it == ',' || it == '.' }
-            if (sep > 0 && s.length - sep - 1 in 1..2 && s.substring(0, sep).length <= 9) {
+            val spoken = if (sep > 0 && s.length - sep - 1 in 1..2 && s.substring(0, sep).length <= 9) {
                 cardinal(s.substring(0, sep).toLong()) + " przecinek " + if (s[sep + 1] == '0') s.substring(sep + 1).map { ones[it - '0'] }.joinToString(" ") else cardinal(s.substring(sep + 1).toLong())
             } else if (sep > 0) {
                 cardinal(s.substring(0, sep).toLongOrNull() ?: return@replace s) + " przecinek " + s.substring(sep + 1).map { ones[it - '0'] }.joinToString(" ")
             } else if (s.length > 12) s.map { ones[it - '0'] }.joinToString(" ")
             else cardinal(s.toLong())
+            if (negative) "minus $spoken" else spoken
         }
     }
 

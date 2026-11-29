@@ -94,7 +94,9 @@ class SpeechController(private val context: Context, private val models: ModelMa
             if (idx == chunks.size - 1 && _state.value.speaking) {
                 // End of chapter: continue with the next one.
                 val b = book ?: return
-                if (chapter + 1 < b.chapters.size) beginChapter(chapter + 1, 0) else stop()
+                try {
+                    if (chapter + 1 < b.chapters.size) beginChapter(chapter + 1, 0) else stop()
+                } catch (e: Exception) { fail(e.message ?: e.toString()) }
             }
     }
 
@@ -160,10 +162,15 @@ class SpeechController(private val context: Context, private val models: ModelMa
                     candidate = e
                     // Native initialization is not interruptible. Finish it before releasing.
                     initialization.withLock {
-                        ensureActive()
-                        withContext(NonCancellable) { e.init() }
+                        try {
+                            ensureActive()
+                            withContext(NonCancellable) { e.init() }
+                            ensureActive()
+                        } catch (t: Throwable) {
+                            e.release(); candidate = null
+                            throw t
+                        }
                     }
-                    ensureActive()
                     engine = e
                     engineKey = key
                     candidate = null

@@ -74,7 +74,9 @@ abstract class NeuralEngine : TtsEngine {
                 }
             }
         }
-        } finally { releaseModel() }
+        } finally {
+            runCatching { releaseModel() }.onFailure { Log.e("Czytacz", "model release failed", it) }
+        }
     }, "tts-synth")
 
     private val playThread = Thread({
@@ -167,7 +169,7 @@ abstract class NeuralEngine : TtsEngine {
         return t
     }
 
-    private fun tick() = synchronized(audioLock) {
+    private fun tick(): Unit = synchronized(audioLock) {
         val t = track ?: return@synchronized
         val head = t.playbackHeadPosition.toLong() and 0xFFFFFFFFL
         val done = ArrayList<Segment>()
@@ -186,6 +188,7 @@ abstract class NeuralEngine : TtsEngine {
             if (head >= s.endFrame) { done += s; s.job.listener.onUtteranceDone(s.job.utt.id) }
         }
         if (done.isNotEmpty()) segments.removeAll(done.toSet())
+        Unit
     }
 
     private fun wordTimes(text: String, words: List<WordSpan>, audio: Synthesized): DoubleArray {
