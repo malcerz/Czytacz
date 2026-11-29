@@ -92,7 +92,7 @@ private fun LibraryScreen(app: CzytaczApp, onVoices: () -> Unit, onOpen: (Uri) -
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = { picker.launch(arrayOf("application/epub+zip", "application/x-fictionbook+xml", "text/plain", "application/zip", "application/octet-stream", "*/*")) },
+                onClick = { picker.launch(arrayOf("application/epub+zip", "application/x-fictionbook+xml", "application/x-mobipocket-ebook", "application/vnd.amazon.ebook", "text/plain", "application/zip", "application/octet-stream", "*/*")) },
                 icon = { Icon(Icons.Default.Add, null) },
                 text = { Text("Otwórz książkę") },
             )
@@ -100,7 +100,7 @@ private fun LibraryScreen(app: CzytaczApp, onVoices: () -> Unit, onOpen: (Uri) -
     ) { pad ->
         if (books.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(pad).padding(32.dp), contentAlignment = Alignment.Center) {
-                Text("Otwórz plik EPUB, FB2 lub TXT.\nOstatnio czytane książki pojawią się tutaj.", style = MaterialTheme.typography.bodyLarge)
+                Text("Otwórz plik EPUB, MOBI, AZW3, FB2 lub TXT.\nOstatnio czytane książki pojawią się tutaj.", style = MaterialTheme.typography.bodyLarge)
             }
         } else {
             LazyColumn(Modifier.fillMaxSize().padding(pad)) {

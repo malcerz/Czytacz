@@ -30,6 +30,7 @@ object BookParser {
         return when {
             isZip && (lower.endsWith(".epub") || EpubParser.looksLikeEpub(bytes)) -> EpubParser.parse(bytes, name)
             isZip -> parseZipped(bytes, name)
+            MobiParser.looksLikeMobi(bytes) -> MobiParser.parse(bytes, name)
             lower.endsWith(".fb2") || looksLikeFb2(bytes) -> Fb2Parser.parse(bytes, name)
             lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".xhtml") -> {
                 val text = TxtParser.decode(bytes)
@@ -47,7 +48,7 @@ object BookParser {
                 val e = zip.nextEntry ?: break
                 if (e.isDirectory) continue
                 val n = e.name.lowercase()
-                if (n.endsWith(".fb2") || n.endsWith(".txt") || n.endsWith(".epub") || n.endsWith(".htm") || n.endsWith(".html")) {
+                if (n.endsWith(".fb2") || n.endsWith(".txt") || n.endsWith(".mobi") || n.endsWith(".azw3") || n.endsWith(".azw") || n.endsWith(".prc") || n.endsWith(".epub") || n.endsWith(".htm") || n.endsWith(".html")) {
                     return parse(e.name.substringAfterLast('/'), zip.readBytes())
                 }
             }

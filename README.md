@@ -1,6 +1,6 @@
 # Czytacz
 
-Czytnik e-booków na Androida (EPUB, FB2, FB2.ZIP, TXT) z czytaniem na głos po polsku i podświetlaniem
+Czytnik e-booków na Androida (EPUB, MOBI, AZW3, FB2, FB2.ZIP, TXT) z czytaniem na głos po polsku i podświetlaniem
 czytanego słowa. Zachowanie wzorowane na AlReader: strony zamiast przewijania, strefy dotyku, motywy,
 pasek stanu, zakładki, spis treści. Kod jest napisany od zera — z AlReadera nie skopiowano kodu ani zasobów.
 
