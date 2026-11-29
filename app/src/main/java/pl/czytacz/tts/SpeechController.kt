@@ -126,7 +126,7 @@ class SpeechController(private val context: Context, private val models: ModelMa
         EngineType.REVERB -> {
             val v = ModelCatalog.byId(s.reverbModel) ?: throw IllegalStateException("Wybierz wariant Reverb")
             if (!models.isInstalled(v)) throw IllegalStateException("Model ${v.title} nie jest pobrany")
-            ReverbEngine(models.modelDir(v), v.program!!, s.reverbVoice?.let { VoiceProfiles(context).file(it).also { f -> require(f.isFile) { "Brak zapisanego głosu" } } })
+            ReverbEngine(context, models.modelDir(v), v.program!!, s.reverbVoice?.let { VoiceProfiles(context).file(it).also { f -> require(f.isFile) { "Brak zapisanego głosu" } } })
         }
     }
 

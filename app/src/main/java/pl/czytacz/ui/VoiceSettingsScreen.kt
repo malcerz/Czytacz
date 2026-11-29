@@ -98,7 +98,17 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
                 }) { Text(if (speech.loading) "Ładowanie…" else "Odsłuchaj próbkę") }
                 OutlinedButton(onClick = { app.speech.stop() }) { Text("Stop") }
             }
-            speech.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            speech.error?.let {
+                Text(it, color = MaterialTheme.colorScheme.error)
+                if (settings.engine == EngineType.REVERB && settings.reverbModel == "reverb-vulkan-int4") {
+                    TextButton(onClick = { app.speech.clearError(); update(settings.copy(reverbModel = "reverb-xnnpack-int8a8")) }) {
+                        Text("Wybierz Reverb INT8 CPU")
+                    }
+                    TextButton(onClick = { (app.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Reverb", it)) }) {
+                        Text("Kopiuj błąd")
+                    }
+                }
+            }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
 
             when (settings.engine) {

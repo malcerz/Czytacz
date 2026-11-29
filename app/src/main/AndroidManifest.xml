@@ -54,6 +54,8 @@
             </intent-filter>
         </activity>
 
+        <service android:name=".tts.ReverbWorker" android:process=":reverb" android:exported="false" />
+
         <service
             android:name=".tts.ReadingService"
             android:exported="false"

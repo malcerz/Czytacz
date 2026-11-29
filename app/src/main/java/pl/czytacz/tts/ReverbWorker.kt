@@ -1,0 +1,121 @@
+package pl.czytacz.tts
+
+import android.app.Service
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Message
+import android.os.Messenger
+import android.util.Log
+import java.io.DataOutputStream
+import java.io.File
+import java.util.UUID
+
+/** Private service in :reverb. Model operations, including destroy, use one native thread. */
+class ReverbWorker : Service() {
+    private lateinit var worker: HandlerThread
+    private lateinit var handler: Handler
+    private lateinit var messenger: Messenger
+    private var core: ReverbCore? = null
+    private var active: String? = null
+    private var reportStage: ((String) -> Unit)? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        worker = HandlerThread("reverb-native").apply { start() }
+        handler = Handler(worker.looper) { msg -> handle(msg); true }
+        messenger = Messenger(handler)
+    }
+    override fun onBind(intent: Intent?): IBinder = messenger.binder
+
+    private fun handle(msg: Message) {
+        val b = msg.data
+        val client = b.getString("client") ?: return
+        if (!runCatching { UUID.fromString(client).toString() == client }.getOrDefault(false)) return
+        val req = b.getInt("request")
+        val response = msg.replyTo
+        fun send(kind: Int, key: String? = null, value: String? = null) {
+            val result = Message.obtain(null, kind).apply {
+                data = Bundle().apply {
+                    putString("client", client)
+                    putInt("request", req)
+                    if (key != null) putString(key, value)
+                }
+            }
+            runCatching { response?.send(result) }
+        }
+        fun stage(s: String) {
+            Log.i("CzytaczReverb", s)
+            runCatching { File(cacheDir, "reverb-$client.stage").writeText(s) }
+            send(STAGE, "stage", s)
+        }
+        try {
+            when (msg.what) {
+                INIT -> {
+                    closeCore()
+                    active = client
+                    reportStage = ::stage
+                    val program = requireNotNull(b.getString("program"))
+                    require(program in listOf("reverb_vulkan_int4.pte","reverb_xnnpack_8da8w.pte")) { "Nieznany wariant Reverb" }
+                    val dir = File(requireNotNull(b.getString("dir"))).canonicalFile
+                    require(dir.path.startsWith(filesDir.resolve("models").canonicalPath + File.separator))
+                    val voice = b.getString("voice")?.let { File(it).canonicalFile }
+                    if (voice != null) require(voice.path.startsWith(noBackupFilesDir.resolve("reverb-voices").canonicalPath + File.separator))
+                    val e = ReverbCore(dir, program, voice) { reportStage?.invoke(it) }
+                    core = e
+                    e.init()
+                    stage("Model gotowy")
+                    send(OK)
+                }
+                SYNTH -> {
+                    check(active == client && core != null) { "Silnik nie został załadowany" }
+                    reportStage = ::stage
+                    val text = requireNotNull(b.getString("text"))
+                    val name = requireNotNull(b.getString("output"))
+                    require(name == "reverb-$client-$req.pcm")
+                    val e = checkNotNull(core)
+                    e.speed = b.getFloat("speed", 1f).coerceIn(0.5f, 2.5f)
+                    val audio = checkNotNull(e.synthesize(text) { false }) { "Brak dźwięku" }
+                    val path = File(cacheDir, name)
+                    DataOutputStream(path.outputStream().buffered()).use { output ->
+                        output.writeInt(audio.sampleRate)
+                        output.writeInt(audio.samples.size)
+                        audio.samples.forEach { output.writeFloat(it) }
+                    }
+                    stage("Synteza zakończona")
+                    send(OK)
+                }
+                CLOSE -> if (active == client) {
+                    closeCore()
+                    File(cacheDir, "reverb-$client.stage").delete()
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e("CzytaczReverb", "worker failed", t)
+            val last = runCatching { File(cacheDir, "reverb-$client.stage").readText().take(500) }.getOrDefault("")
+            send(ERROR, "error", "$last: " + (t.message ?: t.javaClass.simpleName))
+            if (msg.what == INIT) runCatching { closeCore() }
+        }
+    }
+    private fun closeCore() {
+        val previous = core
+        core = null
+        active = null
+        reportStage = null
+        previous?.close()
+    }
+    override fun onDestroy() {
+        handler.post { runCatching { closeCore() }; worker.quitSafely() }
+        super.onDestroy()
+    }
+    companion object {
+        const val INIT = 1
+        const val SYNTH = 2
+        const val CLOSE = 3
+        const val OK = 4
+        const val ERROR = 5
+        const val STAGE = 6
+    }
+}
