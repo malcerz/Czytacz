@@ -63,17 +63,12 @@ private const val SAMPLE = "Dzień dobry. To jest próbka głosu: czytam po pols
 fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
     var settings by remember { mutableStateOf(TtsSettings.load(app)) }
     fun update(s: TtsSettings) { settings = s; s.save(app) }
-    val scope = rememberCoroutineScope()
     val progress by app.models.progress.collectAsState()
-    var installedTick by remember { mutableIntStateOf(0) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val installedTick by app.models.revision.collectAsState()
+    val error by app.models.error.collectAsState()
     val speech by app.speech.state.collectAsState()
 
-    fun download(v: ModelVariant) {
-        scope.launch {
-            try { app.models.download(v); installedTick++ } catch (t: Throwable) { error = "Nie udało się pobrać: ${t.message}" }
-        }
-    }
+    fun download(v: ModelVariant) { app.models.download(v) }
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("Głosy i czytanie") }, navigationIcon = {
@@ -109,8 +104,8 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
                 EngineType.SYSTEM -> SystemSection(app, settings, ::update)
                 EngineType.SUPERTONIC -> {
                     val v = ModelCatalog.supertonic.first()
-                    ModelRow(app, v, installedTick, progress?.takeIf { it.id == v.id }, selected = true,
-                        onSelect = {}, onDownload = { download(v) }, onDelete = { app.speech.releaseEngine(); app.models.delete(v); installedTick++ })
+                    ModelRow(app, v, installedTick, progress?.takeIf { it.id == v.id }, busy = progress != null, selected = true,
+                        onSelect = {}, onDownload = { download(v) }, onDelete = { app.speech.releaseEngine(); app.models.delete(v) })
                     Text("Głos (0–9): ${settings.supertonicSpeaker + 1}", Modifier.padding(top = 8.dp))
                     Slider(value = settings.supertonicSpeaker.toFloat(), onValueChange = { update(settings.copy(supertonicSpeaker = it.toInt())) },
                         valueRange = 0f..9f, steps = 8)
@@ -122,9 +117,9 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
                 EngineType.PIPER -> {
                     Text("Każdy głos w trzech wariantach: int8 (najszybszy) → fp16 → fp32 (pełna precyzja).", style = MaterialTheme.typography.bodySmall)
                     ModelCatalog.piper.forEach { v ->
-                        ModelRow(app, v, installedTick, progress?.takeIf { it.id == v.id }, selected = settings.piperModel == v.id,
+                        ModelRow(app, v, installedTick, progress?.takeIf { it.id == v.id }, busy = progress != null, selected = settings.piperModel == v.id,
                             onSelect = { update(settings.copy(piperModel = v.id)) }, onDownload = { download(v) },
-                            onDelete = { app.speech.releaseEngine(); app.models.delete(v); installedTick++ })
+                            onDelete = { app.speech.releaseEngine(); app.models.delete(v) })
                     }
                 }
                 EngineType.REVERB -> {
@@ -135,16 +130,16 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
                         "All Rights Reserved and Meta Llama 3 licensed under the Meta Llama 3 Community License, Copyright Meta Platforms, Inc., All Rights Reserved.",
                         style = MaterialTheme.typography.labelSmall)
                     ModelCatalog.reverb.forEach { v ->
-                        ModelRow(app, v, installedTick, progress?.takeIf { it.id == v.id }, selected = settings.reverbModel == v.id,
+                        ModelRow(app, v, installedTick, progress?.takeIf { it.id == v.id }, busy = progress != null, selected = settings.reverbModel == v.id,
                             onSelect = { update(settings.copy(reverbModel = v.id)) }, onDownload = { download(v) },
-                            onDelete = { app.speech.releaseEngine(); app.models.delete(v); installedTick++ })
+                            onDelete = { app.speech.releaseEngine(); app.models.delete(v) })
                     }
                 }
             }
         }
     }
     error?.let { e ->
-        AlertDialog(onDismissRequest = { error = null }, confirmButton = { TextButton(onClick = { error = null }) { Text("OK") } }, text = { Text(e) })
+        AlertDialog(onDismissRequest = { app.models.clearError() }, confirmButton = { TextButton(onClick = { app.models.clearError() }) { Text("OK") } }, text = { Text(e) })
     }
 }
 
@@ -189,6 +184,7 @@ private fun SystemSection(app: CzytaczApp, settings: TtsSettings, update: (TtsSe
 @Composable
 private fun ModelRow(
     app: CzytaczApp, v: ModelVariant, tick: Int, progress: pl.czytacz.tts.ModelManager.Progress?, selected: Boolean,
+    busy: Boolean,
     onSelect: () -> Unit, onDownload: () -> Unit, onDelete: () -> Unit,
 ) {
     val installed = remember(tick, progress) { app.models.isInstalled(v) }
@@ -198,7 +194,7 @@ private fun ModelRow(
             Text(v.title)
             Text("${v.detail} · ${v.sizeBytes / 1_000_000} MB", style = MaterialTheme.typography.bodySmall)
             if (progress != null) {
-                LinearProgressIndicator(progress = { if (progress.total > 0) progress.bytes.toFloat() / progress.total else 0f }, modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(progress = { if (progress.total > 0) (progress.bytes.toFloat() / progress.total).coerceIn(0f, 1f) else 0f }, modifier = Modifier.fillMaxWidth())
                 Text(progress.stage, style = MaterialTheme.typography.labelSmall)
             }
         }
@@ -207,7 +203,7 @@ private fun ModelRow(
                 Icon(Icons.Default.CheckCircle, "Pobrany", tint = MaterialTheme.colorScheme.primary)
                 IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "Usuń") }
             }
-            progress == null -> IconButton(onClick = onDownload) { Icon(Icons.Default.Download, "Pobierz") }
+            progress == null -> IconButton(onClick = onDownload, enabled = !busy) { Icon(Icons.Default.Download, "Pobierz") }
         }
     }
 }

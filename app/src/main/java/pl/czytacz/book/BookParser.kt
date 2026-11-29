@@ -17,9 +17,22 @@ object BookParser {
         return uri.lastPathSegment?.substringAfterLast('/') ?: "książka"
     }
 
+    private const val MAX_BOOK_BYTES = 64 * 1024 * 1024
+    internal fun readBounded(input: java.io.InputStream, maxBytes: Int = MAX_BOOK_BYTES): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            require(n <= maxBytes - out.size()) { "Książka przekracza limit rozmiaru" }
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     fun parse(context: Context, uri: Uri): Book {
         val name = displayName(context, uri)
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        val bytes = context.contentResolver.openInputStream(uri)?.use { readBounded(it) }
             ?: error("Nie można otworzyć pliku")
         return parse(name, bytes)
     }
@@ -49,7 +62,7 @@ object BookParser {
                 if (e.isDirectory) continue
                 val n = e.name.lowercase()
                 if (n.endsWith(".fb2") || n.endsWith(".txt") || n.endsWith(".mobi") || n.endsWith(".azw3") || n.endsWith(".azw") || n.endsWith(".prc") || n.endsWith(".epub") || n.endsWith(".htm") || n.endsWith(".html")) {
-                    return parse(e.name.substringAfterLast('/'), zip.readBytes())
+                    return parse(e.name.substringAfterLast('/'), readBounded(zip))
                 }
             }
         }

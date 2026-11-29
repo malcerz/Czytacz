@@ -10,6 +10,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +50,7 @@ class SpeechController(private val context: Context, private val models: ModelMa
     private var chunks: List<Chunk> = emptyList()
     private var chapter = 0
     private var startJob: Job? = null
+    private val initialization = Mutex()
     private var nextId = 1
     private var session = 0L
     private var lastBookId: String? = null
@@ -156,7 +159,10 @@ class SpeechController(private val context: Context, private val models: ModelMa
                     val e = createEngine(settings)
                     candidate = e
                     // Native initialization is not interruptible. Finish it before releasing.
-                    withContext(NonCancellable) { e.init() }
+                    initialization.withLock {
+                        ensureActive()
+                        withContext(NonCancellable) { e.init() }
+                    }
                     ensureActive()
                     engine = e
                     engineKey = key

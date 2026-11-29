@@ -1,11 +1,14 @@
 package pl.czytacz.tts
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.BufferedInputStream
@@ -13,22 +16,24 @@ import java.io.File
 import java.io.FileInputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
-/** Downloads and stores voice models under files/models/<variant id>. */
+/** Process-scoped downloads. A model becomes visible only after a complete installation. */
 class ModelManager(private val context: Context) {
     data class Progress(val id: String, val bytes: Long, val total: Long, val stage: String)
-
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _progress = MutableStateFlow<Progress?>(null)
     val progress: StateFlow<Progress?> = _progress
-
+    private val _revision = MutableStateFlow(0)
+    val revision: StateFlow<Int> = _revision
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error
     private val root get() = File(context.filesDir, "models").apply { mkdirs() }
-
     fun dir(v: ModelVariant) = File(root, v.id)
-
     fun isInstalled(v: ModelVariant) = File(dir(v), ".complete").exists()
+    fun clearError() { _error.value = null }
 
-    /** Folder that holds the model files (archives unpack into a sub-folder). */
     fun modelDir(v: ModelVariant): File {
         val d = dir(v)
         if (v.files.any { it.extract }) {
@@ -37,82 +42,144 @@ class ModelManager(private val context: Context) {
         return d
     }
 
-    fun delete(v: ModelVariant) { dir(v).deleteRecursively() }
+    @Synchronized
+    fun delete(v: ModelVariant) {
+        if (_progress.value?.id == v.id) return
+        if (!dir(v).deleteRecursively()) _error.value = "Nie udało się usunąć modelu"
+        _revision.value++
+    }
 
-    suspend fun download(v: ModelVariant) = withContext(Dispatchers.IO) {
-        val d = dir(v)
-        d.deleteRecursively(); d.mkdirs()
-        val total = v.sizeBytes
-        var done = 0L
-        try {
-            for (f in v.files) {
-                val target = File(d, f.name)
-                fetch(f.url, target) { n -> _progress.value = Progress(v.id, done + n, total, "Pobieranie ${f.name}") }
-                done += target.length()
-                if (f.extract) {
-                    _progress.value = Progress(v.id, done, total, "Rozpakowywanie")
-                    untarBz2(target, d)
-                    target.delete()
+    @Synchronized
+    fun download(v: ModelVariant) {
+        if (_progress.value != null || isInstalled(v)) return
+        _error.value = null
+        _progress.value = Progress(v.id, 0, v.sizeBytes, "Przygotowanie")
+        scope.launch {
+            val staging = File(root, v.id + ".partial")
+            val dest = dir(v)
+            try {
+                check(!staging.exists() || staging.deleteRecursively()) { "Nie można usunąć częściowego modelu" }
+                check(staging.mkdirs()) { "Nie można utworzyć katalogu modelu" }
+                var done = 0L
+                for (f in v.files) {
+                    val target = safeModelFile(staging, f.name)
+                    fetch(f.url, target) { n ->
+                        _progress.value = Progress(v.id, done + n, v.sizeBytes, "Pobieranie ${f.name}")
+                    }
+                    done += target.length()
+                    if (f.extract) {
+                        _progress.value = Progress(v.id, done, v.sizeBytes, "Rozpakowywanie")
+                        untarBz2(target, staging)
+                        check(target.delete()) { "Nie można usunąć archiwum" }
+                    }
+                }
+                File(staging, ".complete").writeText("ok")
+                check(!dest.exists() || dest.deleteRecursively()) { "Nie można zastąpić niepełnego modelu" }
+                check(staging.renameTo(dest)) { "Nie można zatwierdzić modelu" }
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Exception) {
+                _error.value = "Nie udało się pobrać: ${t.message}"
+            } finally {
+                staging.deleteRecursively()
+                synchronized(this@ModelManager) {
+                    _revision.value++
+                    _progress.value = null
                 }
             }
-            File(d, ".complete").writeText("ok")
-        } catch (t: Throwable) {
-            d.deleteRecursively()
-            throw t
-        } finally {
-            _progress.value = null
         }
     }
 
     private suspend fun fetch(url: String, target: File, onProgress: (Long) -> Unit) {
-        var current = url
-        var conn: HttpURLConnection
+        var current = URL(url)
         var redirects = 0
         while (true) {
-            conn = URL(current).openConnection() as HttpURLConnection
-            conn.instanceFollowRedirects = false
-            conn.connectTimeout = 20_000
-            conn.readTimeout = 60_000
-            conn.setRequestProperty("User-Agent", "Czytacz/0.1 (Android)")
-            val code = conn.responseCode
-            if (code in 300..399) {
-                current = URL(URL(current), conn.getHeaderField("Location")).toString()
-                conn.disconnect()
-                if (++redirects > 8) error("Za dużo przekierowań")
-                continue
-            }
-            if (code != 200) error("Błąd pobierania ($code): $url")
-            break
-        }
-        conn.inputStream.use { input ->
-            target.outputStream().use { out ->
-                val buf = ByteArray(1 shl 16)
+            require(current.protocol == "https") { "Niedozwolony protokół pobierania" }
+            val conn = current.openConnection() as HttpURLConnection
+            try {
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = 20_000
+                conn.readTimeout = 60_000
+                conn.setRequestProperty("User-Agent", "Czytacz/0.1 (Android)")
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    current = URL(current, conn.getHeaderField("Location") ?: error("Brak adresu przekierowania"))
+                    check(++redirects <= 8) { "Za dużo przekierowań" }
+                    continue
+                }
+                check(code == 200) { "Błąd pobierania ($code): $url" }
+                val length = conn.contentLengthLong
+                val digest = MessageDigest.getInstance("SHA-256")
                 var n = 0L
                 var last = 0L
-                while (true) {
-                    coroutineContext.ensureActive()
-                    val r = input.read(buf)
-                    if (r < 0) break
-                    out.write(buf, 0, r)
-                    n += r
-                    if (n - last > 256 * 1024) { onProgress(n); last = n }
+                conn.inputStream.use { input ->
+                    target.outputStream().use { out ->
+                        val buf = ByteArray(1 shl 16)
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val count = input.read(buf)
+                            if (count < 0) break
+                            n += count
+                            check(n <= MAX_DOWNLOAD_BYTES) { "Plik modelu jest zbyt duży" }
+                            out.write(buf, 0, count)
+                            digest.update(buf, 0, count)
+                            if (n - last > 256 * 1024) { onProgress(n); last = n }
+                        }
+                    }
                 }
+                check(n > 0 && (length < 0 || n == length)) { "Niekompletny plik modelu" }
+                // Catalog sizes are estimates. Check exact HTTP length, and retain SHA-256 for diagnosis.
+                val hex = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                File(target.parentFile, target.name + ".sha256").writeText(hex)
                 onProgress(n)
+                return
+            } finally { conn.disconnect() }
+        }
+    }
+
+    private suspend fun untarBz2(archive: File, dest: File) {
+        var total = 0L
+        var entries = 0
+        TarArchiveInputStream(BZip2CompressorInputStream(BufferedInputStream(FileInputStream(archive), 1 shl 16))).use { tar ->
+            while (true) {
+                coroutineContext.ensureActive()
+                val e = tar.nextEntry ?: break
+                check(++entries <= 100_000) { "Za dużo wpisów archiwum" }
+                if (e.isDirectory && e.name.trimEnd('/') == ".") continue
+                val out = safeModelFile(dest, e.name)
+                check(!e.isSymbolicLink && !e.isLink && (e.isDirectory || e.isFile)) { "Niedozwolony typ wpisu archiwum" }
+                if (e.isDirectory) { out.mkdirs(); continue }
+                check(e.size >= 0 && e.size <= MAX_EXTRACT_BYTES - total) { "Archiwum modelu jest zbyt duże" }
+                out.parentFile?.mkdirs()
+                out.outputStream().use { stream ->
+                    val buffer = ByteArray(64 * 1024)
+                    var written = 0L
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val n = tar.read(buffer)
+                        if (n < 0) break
+                        written += n
+                        total += n
+                        check(total <= MAX_EXTRACT_BYTES && written <= e.size) { "Przekroczony rozmiar archiwum" }
+                        stream.write(buffer, 0, n)
+                    }
+                    check(written == e.size) { "Niepełny wpis archiwum" }
+                }
             }
         }
     }
 
-    private fun untarBz2(archive: File, dest: File) {
-        val canonical = dest.canonicalPath
-        TarArchiveInputStream(BZip2CompressorInputStream(BufferedInputStream(FileInputStream(archive), 1 shl 16))).use { tar ->
-            while (true) {
-                val e = tar.nextEntry ?: break
-                val out = File(dest, e.name)
-                if (!out.canonicalPath.startsWith(canonical)) continue // no path traversal
-                if (e.isDirectory) { out.mkdirs(); continue }
-                out.parentFile?.mkdirs()
-                out.outputStream().use { tar.copyTo(it) }
-            }
-        }
+    companion object {
+        private const val MAX_DOWNLOAD_BYTES = 2L * 1024 * 1024 * 1024
+        private const val MAX_EXTRACT_BYTES = 4L * 1024 * 1024 * 1024
     }
+}
+
+/** Canonical, separator-aware containment; sibling directories are never accepted. */
+internal fun safeModelFile(root: File, name: String): File {
+    require(name.isNotBlank() && !File(name).isAbsolute && !name.contains('\\')) { "Nieprawidłowa ścieżka archiwum" }
+    val base = root.canonicalFile
+    val result = File(base, name).canonicalFile
+    require(result.path.startsWith(base.path + File.separator)) { "Ścieżka poza katalogiem modelu" }
+    return result
 }

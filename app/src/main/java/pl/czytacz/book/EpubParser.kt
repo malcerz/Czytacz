@@ -13,10 +13,17 @@ object EpubParser {
 
     private fun unzip(bytes: ByteArray): Map<String, ByteArray> {
         val files = HashMap<String, ByteArray>()
+        var remaining = 128 * 1024 * 1024
+        var entries = 0
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             while (true) {
                 val e = zip.nextEntry ?: break
-                if (!e.isDirectory) files[e.name.trimStart('/')] = zip.readBytes()
+                require(++entries <= 20_000) { "Za dużo wpisów EPUB" }
+                if (!e.isDirectory) {
+                    val entry = BookParser.readBounded(zip, remaining)
+                    remaining -= entry.size
+                    files[e.name.trimStart('/')] = entry
+                }
             }
         }
         return files
