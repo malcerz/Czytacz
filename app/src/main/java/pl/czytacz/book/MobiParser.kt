@@ -19,8 +19,11 @@ object MobiParser {
     private class Pdb(val data: ByteArray) {
         val offsets: IntArray
         init {
+            require(data.size >= 78) { "Uszkodzony nagłówek MOBI" }
             val n = u16(data, 76)
+            require(n > 0 && 78 + n * 8 <= data.size) { "Uszkodzona tabela rekordów MOBI" }
             offsets = IntArray(n) { u32(data, 78 + it * 8).toInt() }
+            require(offsets.withIndex().all { (i, off) -> off in (78 + n * 8)..data.size && (i == 0 || off >= offsets[i - 1]) }) { "Nieprawidłowe położenie rekordów MOBI" }
         }
         val count get() = offsets.size
         fun record(i: Int): ByteArray {
@@ -76,21 +79,28 @@ object MobiParser {
         }
         str(exth[524])?.let { language = it.take(2).lowercase() }
 
+        require(r0.size >= 16) { "Niepełny nagłówek MOBI" }
         val compression = u16(r0, 0)
         val textRecords = u16(r0, 8)
+        require(textRecords in 1 until pdb.count) { "Niepełne rekordy tekstowe MOBI" }
         if (u16(r0, 12) != 0) error("Książka jest zabezpieczona DRM i nie da się jej otworzyć")
         var extraFlags = 0
         if (isMobi) {
             val headerLen = u32(r0, 20).toInt()
-            if (headerLen >= 0xE4 && r0.size >= 0xF4) extraFlags = u16(r0, 0xF2)
+            if (headerLen >= 0xE4 && r0.size >= 0xF4 && u32(r0, 0x68) >= 5) extraFlags = u16(r0, 0xF2)
+            // Some writers omit the minimum-reader version while still supplying valid flags.
+            if (headerLen >= 0xE4 && r0.size >= 0xF4 && u32(r0, 0x68) == 0L && u32(r0, 0x24) >= 5) extraFlags = u16(r0, 0xF2)
         }
         val version = if (isMobi) u32(r0, 0x24).toInt() else 0
         val huff = if (compression == 17480) {
             val first = u32(r0, 0x70).toInt(); val count = u32(r0, 0x74).toInt()
+            require(first in 1 until pdb.count && count in 2..(pdb.count - first)) { "Nieprawidłowy słownik HUFF/CDIC" }
             HuffCdic(pdb.record(base + first), (1 until count).map { pdb.record(base + first + it) })
         } else null
 
-        val out = ByteArrayOutputStream(u32(r0, 4).toInt().coerceIn(0, 64 shl 20))
+        val declared = u32(r0, 4)
+        require(declared <= MAX_TEXT) { "Tekst MOBI przekracza limit rozmiaru" }
+        val out = ByteArrayOutputStream(declared.toInt().coerceAtMost(1024 * 1024))
         for (i in 1..textRecords) {
             if (base + i >= pdb.count) break
             var rec = pdb.record(base + i)
@@ -101,16 +111,21 @@ object MobiParser {
                 17480 -> huff!!.unpack(rec)
                 else -> error("Nieznana kompresja MOBI: $compression")
             }
+            require(plain.size <= MAX_TEXT - out.size()) { "Tekst MOBI przekracza limit rozmiaru" }
             out.write(plain)
         }
-        val text = String(out.toByteArray(), encoding)
+        val raw = out.toByteArray()
+        val content = if (declared in 1L..raw.size.toLong()) raw.copyOf(declared.toInt()) else raw
+        val text = String(content, encoding)
 
-        if (!isMobi) return TxtParser.parse(out.toByteArray(), fileName).copy(title = title)
+        if (!isMobi) return TxtParser.parse(content, fileName).copy(title = title)
 
-        val parts = if (version >= 8 || text.contains("aid=\"") && !text.contains("<mbp:pagebreak", true)) {
-            splitBefore(text, Regex("<html[\\s>]", RegexOption.IGNORE_CASE))
+        val parts = if (version >= 8) {
+            val reconstructed = Kf8Text.reconstruct(content, r0, pdb.count, pdb::record)
+            reconstructed?.map { String(it, encoding) }
+                ?: splitBefore(String(Kf8Text.mainFlow(content, r0, pdb.count, pdb::record), encoding), Regex("<html[\\s>]", RegexOption.IGNORE_CASE))
         } else {
-            text.split(Regex("<mbp:pagebreak[^>]*>", RegexOption.IGNORE_CASE))
+            text.split(Regex("<(?:[a-zA-Z0-9_-]+:)?pagebreak\\b[^>]*>", RegexOption.IGNORE_CASE))
         }
         val chapters = ArrayList<Chapter>()
         for (part in parts) {
@@ -150,26 +165,27 @@ object MobiParser {
 
     /** PalmDOC LZ77. */
     internal fun palmDoc(src: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream(src.size * 2)
-        var buf = ByteArray(src.size * 3 + 16)
+        val out = ByteArrayOutputStream()
+        var buf = ByteArray((src.size.toLong() * 3 + 16).coerceAtMost(65536).toInt())
         var o = 0
         fun put(b: Int) {
-            if (o == buf.size) buf = buf.copyOf(buf.size * 2)
+            require(o < MAX_TEXT) { "Rekord MOBI jest zbyt duży" }
+            if (o == buf.size) buf = buf.copyOf((buf.size * 2).coerceAtMost(MAX_TEXT))
             buf[o++] = b.toByte()
         }
         var i = 0
         while (i < src.size) {
             val c = src[i++].toInt() and 0xFF
             when {
-                c in 1..8 -> repeat(c) { if (i < src.size) put(src[i++].toInt()) }
+                c in 1..8 -> { require(c <= src.size - i) { "Niepełny rekord PalmDOC" }; repeat(c) { put(src[i++].toInt()) } }
                 c < 0x80 -> put(c)
                 c >= 0xC0 -> { put(' '.code); put(c xor 0x80) }
                 else -> {
-                    if (i >= src.size) break
+                    require(i < src.size) { "Niepełny rekord PalmDOC" }
                     val v = (c shl 8) or (src[i++].toInt() and 0xFF)
                     val dist = (v shr 3) and 0x7FF
                     val len = (v and 7) + 3
-                    if (dist == 0 || dist > o) continue
+                    require(dist in 1..o) { "Nieprawidłowe odwołanie PalmDOC" }
                     repeat(len) { put(buf[o - dist].toInt()) }
                 }
             }
@@ -204,6 +220,7 @@ object MobiParser {
             }
             for (cdic in cdics) {
                 val phrases = u32(cdic, 8).toInt(); val bits = u32(cdic, 12).toInt()
+                require(cdic.size >= 16 && String(cdic, 0, 4, Charsets.ISO_8859_1) == "CDIC" && bits in 1..16 && phrases in dict.size..1_000_000) { "Uszkodzony słownik CDIC" }
                 val n = minOf(1 shl bits, phrases - dict.size)
                 for (k in 0 until n) {
                     val off = u16(cdic, 16 + k * 2)
@@ -241,25 +258,28 @@ object MobiParser {
                 bitsLeft -= len
                 if (bitsLeft < 0 || len == 0) break
                 val r = ((max - code) ushr (32 - len)).toInt()
-                if (r !in dict.indices) break
-                var slice = dict[r] ?: break
+                require(r in dict.indices) { "Uszkodzony indeks HUFF/CDIC" }
+                var slice = requireNotNull(dict[r]) { "Cykliczny słownik CDIC" }
                 if (!done[r]) {
                     dict[r] = null
                     slice = unpack(slice, depth + 1)
                     dict[r] = slice
                     done[r] = true
                 }
+                require(slice.size <= MAX_TEXT - out.size()) { "Rekord HUFF/CDIC jest zbyt duży" }
                 out.write(slice)
             }
             return out.toByteArray()
         }
     }
 
+    private const val MAX_TEXT = 64 * 1024 * 1024
+
     private fun u16(b: ByteArray, o: Int): Int =
-        if (o + 2 > b.size) 0 else ((b[o].toInt() and 0xFF) shl 8) or (b[o + 1].toInt() and 0xFF)
+        if (o < 0 || o > b.size - 2) 0 else ((b[o].toInt() and 0xFF) shl 8) or (b[o + 1].toInt() and 0xFF)
 
     private fun u32(b: ByteArray, o: Int): Long =
-        if (o + 4 > b.size) 0 else ((b[o].toLong() and 0xFF) shl 24) or ((b[o + 1].toLong() and 0xFF) shl 16) or
+        if (o < 0 || o > b.size - 4) 0 else ((b[o].toLong() and 0xFF) shl 24) or ((b[o + 1].toLong() and 0xFF) shl 16) or
             ((b[o + 2].toLong() and 0xFF) shl 8) or (b[o + 3].toLong() and 0xFF)
 
     private fun u64(b: ByteArray, o: Int): Long = (u32(b, o) shl 32) or u32(b, o + 4)

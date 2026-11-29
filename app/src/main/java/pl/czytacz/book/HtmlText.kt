@@ -9,7 +9,7 @@ object HtmlText {
         "p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "blockquote", "section",
         "article", "header", "footer", "hr", "dt", "dd", "pre", "table", "ul", "ol", "figure", "figcaption",
     )
-    private val skipTags = setOf("script", "style", "head", "title", "svg", "math", "nav")
+    private val skipTags = setOf("script", "style", "head", "title", "svg", "math", "nav", "guide")
 
     fun toChapter(html: String, fallbackTitle: String, titleHint: String? = null, level: Int = 0): Chapter {
         val b = ChapterBuilder()
@@ -35,8 +35,16 @@ object HtmlText {
                     i = if (end < 0) n else end + 3
                     continue
                 }
-                val end = html.indexOf('>', i + 1)
-                if (end < 0) break
+                var end = i + 1
+                var quote: Char? = null
+                while (end < n) {
+                    val ch = html[end]
+                    if (quote != null) { if (ch == quote) quote = null }
+                    else if (ch == '\'' || ch == '"') quote = ch
+                    else if (ch == '>') break
+                    end++
+                }
+                if (end == n) { text.append(html.substring(i)); break }
                 flushText()
                 val raw = html.substring(i + 1, end).trim()
                 i = end + 1
@@ -83,6 +91,10 @@ object HtmlText {
         "nbsp" to " ", "amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'",
         "mdash" to "—", "ndash" to "–", "hellip" to "…", "laquo" to "«", "raquo" to "»", "bdquo" to "„",
         "rdquo" to "”", "ldquo" to "“", "lsquo" to "‘", "rsquo" to "’", "shy" to "", "copy" to "©",
+        "aogon" to "ą", "Aogon" to "Ą", "cacute" to "ć", "Cacute" to "Ć",
+        "eogon" to "ę", "Eogon" to "Ę", "lstrok" to "ł", "Lstrok" to "Ł",
+        "nacute" to "ń", "Nacute" to "Ń", "sacute" to "ś", "Sacute" to "Ś",
+        "zacute" to "ź", "Zacute" to "Ź", "zdot" to "ż", "Zdot" to "Ż",
         "oacute" to "ó", "Oacute" to "Ó", "middot" to "·", "bull" to "•", "deg" to "°", "times" to "×",
     )
 
@@ -97,8 +109,8 @@ object HtmlText {
                 if (semi in (i + 2)..(i + 10)) {
                     val ent = s.substring(i + 1, semi)
                     val rep = when {
-                        ent.startsWith("#x") || ent.startsWith("#X") -> ent.substring(2).toIntOrNull(16)?.let { String(Character.toChars(it)) }
-                        ent.startsWith("#") -> ent.substring(1).toIntOrNull()?.let { String(Character.toChars(it)) }
+                        ent.startsWith("#x") || ent.startsWith("#X") -> ent.substring(2).toIntOrNull(16)?.takeIf { Character.isValidCodePoint(it) && it !in 0xD800..0xDFFF }?.let { String(Character.toChars(it)) }
+                        ent.startsWith("#") -> ent.substring(1).toIntOrNull()?.takeIf { Character.isValidCodePoint(it) && it !in 0xD800..0xDFFF }?.let { String(Character.toChars(it)) }
                         else -> named[ent]
                     }
                     if (rep != null) { sb.append(rep); i = semi + 1; continue }
