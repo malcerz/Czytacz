@@ -26,8 +26,8 @@ enum class EngineType(val label: String) {
 object ModelCatalog {
     private const val SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models"
     private const val HF = "https://huggingface.co/software-mansion/Reverb-TTS/resolve/v1.0.0"
-    /** The Higgs codec decoder exported to ExecuTorch for this app (see tools/export_reverb_decoder.py). */
-    const val DECODER_URL = "https://github.com/malcerz/czytacz/releases/download/models-v1/higgs_audio_2_decoder_xnnpack_fp32.pte"
+    /** The Higgs Audio 2 codec decoder exported to ExecuTorch for this app (tools/export_reverb_decoder.py), kept on the repository's `models` branch. */
+    const val DECODER_URL = "https://github.com/malcerz/czytacz/raw/models/higgs_audio_2_decoder_xnnpack_fp32.pte"
 
     data class PiperVoice(val key: String, val name: String, val gender: String?, val quality: String, val sizes: Triple<Long, Long, Long>)
 

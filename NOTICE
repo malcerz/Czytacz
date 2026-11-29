@@ -8,7 +8,7 @@ and Meta Llama 3 licensed under the Meta Llama 3 Community License, Copyright Me
 Reserved.
 Meta Llama 3 is licensed under the Meta Llama 3 Community License, Copyright © Meta Platforms, Inc. All Rights Reserved.
 Boson Higgs Audio 2 is licensed under the Boson Community License, Copyright © Boson AI USA, Inc. All Rights Reserved.
-The file higgs_audio_2_decoder_xnnpack_fp32.pte (release "models-v1") is the decoder part of
+The file higgs_audio_2_decoder_xnnpack_fp32.pte (branch "models") is the decoder part of
 bosonai/higgs-audio-v2-tokenizer converted to ExecuTorch by tools/export_reverb_decoder.py.
 License texts: licenses/HIGGS_AUDIO_2_LICENSE.txt, licenses/META_LLAMA_3_LICENSE.txt.
 

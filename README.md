@@ -20,7 +20,7 @@ dla PyTorch i Apple MLX. Program QNN (NPU) wymaga bibliotek Qualcomm QAIRT, któ
 używany jest GPU (Vulkan) albo CPU.
 
 Dekoder kodeka Higgs Audio 2 (kody → dźwięk 24 kHz) nie jest częścią wydania Reverb na Androida; eksportuje go
-`tools/export_reverb_decoder.py`, a aplikacja pobiera gotowy plik z wydania `models-v1` tego repozytorium.
+`tools/export_reverb_decoder.py`, a aplikacja pobiera gotowy plik z gałęzi `models` tego repozytorium.
 `tools/verify_reverb_pipeline.py` to kopia algorytmu z `ReverbEngine.kt` w Pythonie: uruchamia te same programy
 `.pte` i sprawdza wynik rozpoznawaniem mowy (Whisper).
 
