@@ -139,6 +139,10 @@ class SpeechController(private val context: Context, private val models: ModelMa
     fun resumePosition(bookId: String): BookPos? = lastPos?.takeIf { lastBookId == bookId }
 
     fun start(b: Book, from: BookPos, bookId: String? = null) {
+        if ((context as? pl.czytacz.CzytaczApp)?.voices?.status?.value?.busy == true) {
+            _state.value = State(error = "Poczekaj na zakończenie tworzenia głosu")
+            return
+        }
         val previous = startJob
         stop()
         if (b.chapters.isEmpty()) return

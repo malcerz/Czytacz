@@ -67,6 +67,7 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
     val installedTick by app.models.revision.collectAsState()
     val error by app.models.error.collectAsState()
     val speech by app.speech.state.collectAsState()
+    val voiceCreation by app.voices.status.collectAsState()
 
     fun download(v: ModelVariant) { app.models.download(v) }
 
@@ -91,7 +92,7 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
                 Slider(value = settings.pitch, onValueChange = { update(settings.copy(pitch = it)) }, valueRange = 0.5f..2f)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
+                Button(enabled = !voiceCreation.busy, onClick = {
                     val book = Book("Próbka", "", listOf(Chapter("Próbka", SAMPLE, false)))
                     app.speech.start(book, BookPos(0, 0))
                 }) { Text(if (speech.loading) "Ładowanie…" else "Odsłuchaj próbkę") }

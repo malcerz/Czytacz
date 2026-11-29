@@ -53,3 +53,6 @@ GitHub Actions buduje APK przy każdym pushu i PR (artefakt `czytacz-debug-apk`)
 Piper: MIT (głosy WitoldG: MIT). Supertonic 3: OpenRAIL-M. Reverb: kod Apache-2.0, wagi CC BY-NC 4.0
 (tylko użytek niekomercyjny). Dekoder Higgs Audio 2: Boson Higgs Audio 2 Community License — patrz `NOTICE`
 i `licenses/`.
+
+## Własne głosy Reverb (eksperymentalne)
+Głosy i czytanie → Reverb → Własny głos z WAV. Opcjonalny enkoder Higgs Audio 2 ONNX (~654 MB) pobiera się raz i sprawdza jego SHA-256. Próbka PCM WAV 3–20 s (najlepiej 5–10 s) i dokładny transkrypt są przetwarzane lokalnie; nagranie nie jest przesyłane. Profil (kody i tekst) jest zapisywany w pamięci prywatnej bez kopii zapasowej, można go użyć w obu wariantach Reverb. Enkoder można usunąć po utworzeniu profilu. Eksport ONNX: https://huggingface.co/melser/Higgs-Audio-2-Tokenizer-onnx (przypięta rewizja). Wymaga testu na fizycznym Androidzie. Supertonic/Piper nie oferują w tej aplikacji klonowania WAV. Używaj głosów, do których masz zgodę.

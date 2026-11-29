@@ -16,6 +16,7 @@ import pl.czytacz.tts.TtsSettings
 @Composable
 internal fun ReverbVoiceSection(app: CzytaczApp, settings: TtsSettings, update: (TtsSettings) -> Unit) {
     val status by app.voices.status.collectAsState()
+    val speech by app.speech.state.collectAsState()
     val progress by app.models.progress.collectAsState()
     val revision by app.models.revision.collectAsState()
     val encoder = ModelCatalog.reverbEncoder
@@ -64,7 +65,7 @@ internal fun ReverbVoiceSection(app: CzytaczApp, settings: TtsSettings, update: 
         }
         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nazwa głosu") }, modifier = Modifier.fillMaxWidth(), enabled = !status.busy, singleLine = true)
         OutlinedTextField(value = transcript, onValueChange = { transcript = it }, label = { Text("Dokładny tekst nagrania") }, modifier = Modifier.fillMaxWidth(), enabled = !status.busy, minLines = 2)
-        Button(enabled = !status.busy && uri != null && name.isNotBlank() && transcript.isNotBlank(), onClick = {
+        Button(enabled = !status.busy && !speech.speaking && !speech.loading && uri != null && name.isNotBlank() && transcript.isNotBlank(), onClick = {
             app.speech.releaseEngine()
             app.voices.create(uri!!, name, transcript, app.models.dir(encoder).resolve("codec_encoder.onnx"))
         }) { Text("Utwórz głos lokalnie") }
