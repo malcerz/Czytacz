@@ -1,4 +1,7 @@
 import java.net.URI
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+import java.util.zip.ZipEntry
 
 plugins {
     id("com.android.application")
@@ -16,6 +19,24 @@ if (!sherpaAar.exists()) {
     URI(url).toURL().openStream().use { input -> sherpaAar.outputStream().use { input.copyTo(it) } }
 }
 
+// One shared ORT library for sherpa and the Java codec API (sherpa 1.13.7 uses ORT 1.27.1).
+val sherpaSharedAar = file("libs/sherpa-onnx-$sherpaVersion-shared-ort.aar")
+if (!sherpaSharedAar.exists() || sherpaSharedAar.lastModified() < sherpaAar.lastModified()) {
+    val temp = file(sherpaSharedAar.path + ".tmp")
+    ZipInputStream(sherpaAar.inputStream().buffered()).use { input ->
+        ZipOutputStream(temp.outputStream().buffered()).use { output ->
+            while (true) {
+                val entry = input.nextEntry ?: break
+                if (entry.name.endsWith("/libonnxruntime.so")) continue
+                output.putNextEntry(ZipEntry(entry.name))
+                if (!entry.isDirectory) input.copyTo(output)
+                output.closeEntry()
+            }
+        }
+    }
+    if (sherpaSharedAar.exists()) check(sherpaSharedAar.delete())
+    check(temp.renameTo(sherpaSharedAar))
+}
 android {
     namespace = "pl.czytacz"
     compileSdk = 36
@@ -73,7 +94,8 @@ kotlin {
 }
 
 dependencies {
-    implementation(files(sherpaAar))
+    implementation(files(sherpaSharedAar))
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
     implementation("org.pytorch:executorch-android-vulkan:1.5.1")
     implementation("com.facebook.fbjni:fbjni:0.7.0")
     implementation("com.facebook.soloader:nativeloader:0.10.5")

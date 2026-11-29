@@ -10,6 +10,7 @@ data class TtsSettings(
     val supertonicSpeaker: Int = 0,
     val supertonicSteps: Int = 5,
     val reverbModel: String = "reverb-vulkan-int4",
+    val reverbVoice: String? = null,
     val speed: Float = 1.0f,
     val pitch: Float = 1.0f,
 ) {
@@ -26,6 +27,7 @@ data class TtsSettings(
                 supertonicSpeaker = p.getInt("supertonicSpeaker", d.supertonicSpeaker),
                 supertonicSteps = p.getInt("supertonicSteps", d.supertonicSteps),
                 reverbModel = p.getString("reverbModel", d.reverbModel)!!,
+                reverbVoice = p.getString("reverbVoice", null),
                 speed = p.getFloat("speed", d.speed),
                 pitch = p.getFloat("pitch", d.pitch),
             )
@@ -41,6 +43,7 @@ data class TtsSettings(
             .putInt("supertonicSpeaker", supertonicSpeaker)
             .putInt("supertonicSteps", supertonicSteps)
             .putString("reverbModel", reverbModel)
+            .putString("reverbVoice", reverbVoice)
             .putFloat("speed", speed)
             .putFloat("pitch", pitch)
             .apply()
@@ -51,6 +54,6 @@ data class TtsSettings(
         EngineType.SYSTEM -> "system:$systemEngine:$systemVoice"
         EngineType.PIPER -> "piper:$piperModel"
         EngineType.SUPERTONIC -> "supertonic:$supertonicSpeaker:$supertonicSteps"
-        EngineType.REVERB -> "reverb:$reverbModel"
+        EngineType.REVERB -> "reverb:$reverbModel:$reverbVoice"
     }
 }

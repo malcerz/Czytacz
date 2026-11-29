@@ -124,11 +124,13 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
                 }
                 EngineType.REVERB -> {
                     Text("Reverb to najwyższa jakość, ale duży model. Na Androida są wersje int4 (GPU) i int8 (CPU); " +
-                        "wersje fp16 i fp32 istnieją tylko dla komputerów (PyTorch, Mac). Polski głos: męski. Licencja wag: tylko użytek niekomercyjny (CC BY-NC 4.0).",
+                        "wersje fp16 i fp32 istnieją tylko dla komputerów (PyTorch, Mac). Polski głos wbudowany lub własny z WAV. Licencja wag: tylko użytek niekomercyjny (CC BY-NC 4.0).",
                         style = MaterialTheme.typography.bodySmall)
                     Text("Dekoder dźwięku: Built with Higgs Materials licensed from Boson AI USA, Inc., Copyright Boson AI USA, Inc., " +
                         "All Rights Reserved and Meta Llama 3 licensed under the Meta Llama 3 Community License, Copyright Meta Platforms, Inc., All Rights Reserved.",
                         style = MaterialTheme.typography.labelSmall)
+                    ReverbVoiceSection(app, settings, ::update)
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     ModelCatalog.reverb.forEach { v ->
                         ModelRow(app, v, installedTick, progress?.takeIf { it.id == v.id }, busy = progress != null, selected = settings.reverbModel == v.id,
                             onSelect = { update(settings.copy(reverbModel = v.id)) }, onDownload = { download(v) },

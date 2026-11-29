@@ -1,7 +1,7 @@
 package pl.czytacz.tts
 
 /** One downloadable file of a model. [extract] = unpack a .tar.bz2 into the model folder. */
-data class ModelFile(val url: String, val name: String, val sizeBytes: Long, val extract: Boolean = false)
+data class ModelFile(val url: String, val name: String, val sizeBytes: Long, val extract: Boolean = false, val sha256: String? = null)
 
 /** A downloadable voice variant (e.g. Piper "darkman" in int8). */
 data class ModelVariant(
@@ -101,6 +101,14 @@ object ModelCatalog {
         ),
     )
 
+    val reverbEncoder = ModelVariant(
+        id = "reverb-voice-encoder", engine = EngineType.REVERB,
+        title = "Enkoder własnego głosu", detail = "Higgs Audio 2 · ONNX CPU",
+        files = listOf(ModelFile(
+            "https://huggingface.co/melser/Higgs-Audio-2-Tokenizer-onnx/resolve/372d4e54f001d1e3fcbb4ac10ac5dd4641af8271/onnx/codec_encoder.onnx",
+            "codec_encoder.onnx", 654_000_000, sha256 = "1f55729f7ecc54e79af8ed2d6ce23841ae86a0ef221f7c817130314ea0a0dabd"
+        )),
+    )
     val all: List<ModelVariant> = supertonic + piper + reverb
 
     fun byId(id: String?): ModelVariant? = all.firstOrNull { it.id == id }

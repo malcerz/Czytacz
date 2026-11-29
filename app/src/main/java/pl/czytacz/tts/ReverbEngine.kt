@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
  * decoder (codes -> 24 kHz audio) runs as a separate XNNPACK program exported from
  * eustlb/higgs-audio-v2-tokenizer.
  */
-class ReverbEngine(private val dir: File, private val programFile: String) : NeuralEngine() {
+class ReverbEngine(private val dir: File, private val programFile: String, private val customVoice: File? = null) : NeuralEngine() {
     override val label = "Reverb · $programFile"
 
     private var model: Module? = null
@@ -35,11 +35,14 @@ class ReverbEngine(private val dir: File, private val programFile: String) : Neu
     private val random = Random()
 
     override suspend fun init() = withContext(Dispatchers.IO) {
-        val voice = JSONObject(File(dir, VOICE).readText())
+        val voice = JSONObject((customVoice ?: File(dir, VOICE)).readText())
         val codes = voice.getJSONArray("codes")
         reference = LongArray(codes.length()) { codes.getLong(it) }
+        require(reference.size % CODEBOOKS == 0 && reference.all { it in 0L..1023L }) { "Nieprawidłowy profil głosu Reverb" }
         referenceFrames = reference.size / CODEBOOKS
+        require(referenceFrames in 1..500) { "Nieprawidłowa długość głosu Reverb" }
         referenceText = voice.getString("transcript")
+        require(referenceText.isNotBlank()) { "Brak tekstu próbki" }
         paceFrames = voice.optInt("speech_frames", referenceFrames).coerceIn(1, referenceFrames)
         tokenizer = BpeTokenizer(File(dir, TOKENIZER).readText())
         model = Module.load(File(dir, programFile).absolutePath)

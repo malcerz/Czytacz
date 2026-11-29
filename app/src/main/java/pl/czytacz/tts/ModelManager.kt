@@ -63,7 +63,7 @@ class ModelManager(private val context: Context) {
                 var done = 0L
                 for (f in v.files) {
                     val target = safeModelFile(staging, f.name)
-                    fetch(f.url, target) { n ->
+                    fetch(f.url, target, f.sha256) { n ->
                         _progress.value = Progress(v.id, done + n, v.sizeBytes, "Pobieranie ${f.name}")
                     }
                     done += target.length()
@@ -90,7 +90,7 @@ class ModelManager(private val context: Context) {
         }
     }
 
-    private suspend fun fetch(url: String, target: File, onProgress: (Long) -> Unit) {
+    private suspend fun fetch(url: String, target: File, expectedSha256: String?, onProgress: (Long) -> Unit) {
         var current = URL(url)
         var redirects = 0
         while (true) {
@@ -130,6 +130,7 @@ class ModelManager(private val context: Context) {
                 check(n > 0 && (length < 0 || n == length)) { "Niekompletny plik modelu" }
                 // Catalog sizes are estimates. Check exact HTTP length, and retain SHA-256 for diagnosis.
                 val hex = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                check(expectedSha256 == null || hex.equals(expectedSha256, ignoreCase = true)) { "Nieprawidłowa suma SHA-256 modelu" }
                 File(target.parentFile, target.name + ".sha256").writeText(hex)
                 onProgress(n)
                 return
