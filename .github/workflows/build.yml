@@ -69,8 +69,9 @@ jobs:
             printf '%s\n' "$REPORT" | grep "certificate SHA-256 digest"
             if [ -n "${KEYSTORE_FILE:-}" ]; then
               EXPECTED="$(keytool -exportcert -keystore "$KEYSTORE_FILE" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d ' ' -f1)"
-              ACTUAL="$(printf '%s\n' "$REPORT" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
-              test -n "$ACTUAL" && test "$EXPECTED" = "$ACTUAL"
+              ACTUAL="$(printf '%s\n' "$REPORT" | sed -n -E 's/^(Signer #1|V[123] Signer:) certificate SHA-256 digest: //p' | sort -u)"
+              test -n "$ACTUAL"
+              test "$EXPECTED" = "$ACTUAL"
             fi
           done
           if [ -n "${KEYSTORE_FILE:-}" ]; then
