@@ -1,0 +1,213 @@
+package pl.czytacz.ui
+
+import android.speech.tts.TextToSpeech
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import pl.czytacz.CzytaczApp
+import pl.czytacz.book.Book
+import pl.czytacz.book.BookPos
+import pl.czytacz.book.Chapter
+import pl.czytacz.tts.EngineType
+import pl.czytacz.tts.ModelCatalog
+import pl.czytacz.tts.ModelVariant
+import pl.czytacz.tts.SystemTtsEngine
+import pl.czytacz.tts.SystemVoice
+import pl.czytacz.tts.TtsSettings
+
+private const val SAMPLE = "Dzień dobry. To jest próbka głosu: czytam po polsku, z podświetlaniem każdego słowa."
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
+    var settings by remember { mutableStateOf(TtsSettings.load(app)) }
+    fun update(s: TtsSettings) { settings = s; s.save(app) }
+    val scope = rememberCoroutineScope()
+    val progress by app.models.progress.collectAsState()
+    var installedTick by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val speech by app.speech.state.collectAsState()
+
+    fun download(v: ModelVariant) {
+        scope.launch {
+            try { app.models.download(v); installedTick++ } catch (t: Throwable) { error = "Nie udało się pobrać: ${t.message}" }
+        }
+    }
+
+    Scaffold(topBar = {
+        TopAppBar(title = { Text("Głosy i czytanie") }, navigationIcon = {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Wstecz") }
+        })
+    }) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Text("Silnik mowy", style = MaterialTheme.typography.titleMedium)
+            EngineType.entries.forEach { e ->
+                Row(Modifier.fillMaxWidth().clickable { update(settings.copy(engine = e)) }, verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = settings.engine == e, onClick = { update(settings.copy(engine = e)) })
+                    Text(e.label)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Tempo: ${"%.2f".format(settings.speed)}×")
+            Slider(value = settings.speed, onValueChange = { update(settings.copy(speed = it)) }, valueRange = 0.5f..2.5f)
+            if (settings.engine == EngineType.SYSTEM) {
+                Text("Wysokość głosu: ${"%.2f".format(settings.pitch)}")
+                Slider(value = settings.pitch, onValueChange = { update(settings.copy(pitch = it)) }, valueRange = 0.5f..2f)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    val book = Book("Próbka", "", listOf(Chapter("Próbka", SAMPLE, false)))
+                    app.speech.start(book, BookPos(0, 0))
+                }) { Text(if (speech.loading) "Ładowanie…" else "Odsłuchaj próbkę") }
+                OutlinedButton(onClick = { app.speech.stop() }) { Text("Stop") }
+            }
+            speech.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+
+            when (settings.engine) {
+                EngineType.SYSTEM -> SystemSection(app, settings, ::update)
+                EngineType.SUPERTONIC -> {
+                    val v = ModelCatalog.supertonic.first()
+                    ModelRow(app, v, installedTick, progress?.takeIf { it.id == v.id }, selected = true,
+                        onSelect = {}, onDownload = { download(v) }, onDelete = { app.speech.releaseEngine(); app.models.delete(v); installedTick++ })
+                    Text("Głos (0–9): ${settings.supertonicSpeaker + 1}", Modifier.padding(top = 8.dp))
+                    Slider(value = settings.supertonicSpeaker.toFloat(), onValueChange = { update(settings.copy(supertonicSpeaker = it.toInt())) },
+                        valueRange = 0f..9f, steps = 8)
+                    Text("Kroki syntezy (więcej = lepiej, wolniej): ${settings.supertonicSteps}")
+                    Slider(value = settings.supertonicSteps.toFloat(), onValueChange = { update(settings.copy(supertonicSteps = it.toInt())) },
+                        valueRange = 2f..10f, steps = 7)
+                    Text("Model ma 5 głosów męskich i 5 żeńskich; posłuchaj próbek, aby wybrać.", style = MaterialTheme.typography.bodySmall)
+                }
+                EngineType.PIPER -> {
+                    Text("Każdy głos w trzech wariantach: int8 (najszybszy) → fp16 → fp32 (pełna precyzja).", style = MaterialTheme.typography.bodySmall)
+                    ModelCatalog.piper.forEach { v ->
+                        ModelRow(app, v, installedTick, progress?.takeIf { it.id == v.id }, selected = settings.piperModel == v.id,
+                            onSelect = { update(settings.copy(piperModel = v.id)) }, onDownload = { download(v) },
+                            onDelete = { app.speech.releaseEngine(); app.models.delete(v); installedTick++ })
+                    }
+                }
+                EngineType.REVERB -> {
+                    Text("Reverb to najwyższa jakość, ale duży model. Na Androida są wersje int4 (GPU) i int8 (CPU); " +
+                        "wersje fp16 i fp32 istnieją tylko dla komputerów (PyTorch, Mac). Polski głos: męski. Licencja wag: tylko użytek niekomercyjny (CC BY-NC 4.0).",
+                        style = MaterialTheme.typography.bodySmall)
+                    Text("Dekoder dźwięku: Built with Higgs Materials licensed from Boson AI USA, Inc., Copyright Boson AI USA, Inc., " +
+                        "All Rights Reserved and Meta Llama 3 licensed under the Meta Llama 3 Community License, Copyright Meta Platforms, Inc., All Rights Reserved.",
+                        style = MaterialTheme.typography.labelSmall)
+                    ModelCatalog.reverb.forEach { v ->
+                        ModelRow(app, v, installedTick, progress?.takeIf { it.id == v.id }, selected = settings.reverbModel == v.id,
+                            onSelect = { update(settings.copy(reverbModel = v.id)) }, onDownload = { download(v) },
+                            onDelete = { app.speech.releaseEngine(); app.models.delete(v); installedTick++ })
+                    }
+                }
+            }
+        }
+    }
+    error?.let { e ->
+        AlertDialog(onDismissRequest = { error = null }, confirmButton = { TextButton(onClick = { error = null }) { Text("OK") } }, text = { Text(e) })
+    }
+}
+
+@Composable
+private fun SystemSection(app: CzytaczApp, settings: TtsSettings, update: (TtsSettings) -> Unit) {
+    var engines by remember { mutableStateOf<List<TextToSpeech.EngineInfo>>(emptyList()) }
+    var voices by remember { mutableStateOf<List<SystemVoice>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
+    LaunchedEffect(settings.systemEngine) {
+        val (e, v) = SystemTtsEngine.inspect(app, settings.systemEngine)
+        engines = e; voices = v; loaded = true
+    }
+    Text("Silnik systemowy", style = MaterialTheme.typography.titleSmall)
+    Row(Modifier.fillMaxWidth().clickable { update(settings.copy(systemEngine = null, systemVoice = null)) }, verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = settings.systemEngine == null, onClick = { update(settings.copy(systemEngine = null, systemVoice = null)) })
+        Text("Domyślny w systemie")
+    }
+    engines.forEach { e ->
+        Row(Modifier.fillMaxWidth().clickable { update(settings.copy(systemEngine = e.name, systemVoice = null)) }, verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = settings.systemEngine == e.name, onClick = { update(settings.copy(systemEngine = e.name, systemVoice = null)) })
+            Text(e.label)
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    Text("Polskie głosy", style = MaterialTheme.typography.titleSmall)
+    if (loaded && voices.isEmpty()) Text("Brak polskich głosów. Zainstaluj dane głosowe w Ustawieniach → Zamiana tekstu na mowę.")
+    val male = voices.count { it.gender == "mężczyzna" }
+    if (voices.isNotEmpty()) Text(if (male > 0) "Głosy męskie: $male" else "Silnik nie oznacza płci głosów — posłuchaj próbek.",
+        style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth().clickable { update(settings.copy(systemVoice = null)) }, verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = settings.systemVoice == null, onClick = { update(settings.copy(systemVoice = null)) })
+        Text("Domyślny polski")
+    }
+    voices.forEach { v ->
+        Row(Modifier.fillMaxWidth().clickable { update(settings.copy(systemVoice = v.name)) }, verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = settings.systemVoice == v.name, onClick = { update(settings.copy(systemVoice = v.name)) })
+            Text(v.label)
+        }
+    }
+}
+
+@Composable
+private fun ModelRow(
+    app: CzytaczApp, v: ModelVariant, tick: Int, progress: pl.czytacz.tts.ModelManager.Progress?, selected: Boolean,
+    onSelect: () -> Unit, onDownload: () -> Unit, onDelete: () -> Unit,
+) {
+    val installed = remember(tick, progress) { app.models.isInstalled(v) }
+    Row(Modifier.fillMaxWidth().clickable(onClick = onSelect).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = selected, onClick = onSelect)
+        Column(Modifier.weight(1f)) {
+            Text(v.title)
+            Text("${v.detail} · ${v.sizeBytes / 1_000_000} MB", style = MaterialTheme.typography.bodySmall)
+            if (progress != null) {
+                LinearProgressIndicator(progress = { if (progress.total > 0) progress.bytes.toFloat() / progress.total else 0f }, modifier = Modifier.fillMaxWidth())
+                Text(progress.stage, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        when {
+            installed -> {
+                Icon(Icons.Default.CheckCircle, "Pobrany", tint = MaterialTheme.colorScheme.primary)
+                IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "Usuń") }
+            }
+            progress == null -> IconButton(onClick = onDownload) { Icon(Icons.Default.Download, "Pobierz") }
+        }
+    }
+}
