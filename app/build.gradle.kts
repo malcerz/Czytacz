@@ -30,10 +30,28 @@ android {
         ndk { abiFilters += ((project.findProperty("abis") as String?)?.split(",") ?: listOf("arm64-v8a")) }
     }
 
+    // Stały klucz podpisu z sekretów GitHub Actions (te same co w AndroidBrama).
+    // Bez nich (lokalnie, PR z forka) build używa domyślnego klucza debug.
+    val keystorePath = System.getenv("KEYSTORE_FILE")
+    val hasSigningKey = !keystorePath.isNullOrBlank() && file(keystorePath).exists()
+    if (hasSigningKey) {
+        signingConfigs {
+            create("shared") {
+                storeFile = file(keystorePath!!)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (hasSigningKey) "shared" else "debug")
+        }
+        debug {
+            if (hasSigningKey) signingConfig = signingConfigs.getByName("shared")
         }
     }
     compileOptions {

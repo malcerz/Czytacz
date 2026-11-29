@@ -16,11 +16,65 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+
+      # Sekrety KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+      # (te same co w AndroidBrama). Bez nich APK dostaje klucz debug runnera.
+      - name: Prepare signing key
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SIGN_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SIGN_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SIGN_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::notice::KEYSTORE_BASE64 missing: APK will use the runner's debug key."
+            exit 0
+          fi
+          if [ -z "$SIGN_STORE_PASSWORD" ] || [ -z "$SIGN_KEY_ALIAS" ] || [ -z "$SIGN_KEY_PASSWORD" ]; then
+            echo "::error::Signing secret set incomplete. Expected KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.p12"
+          if ! keytool -list -keystore "$RUNNER_TEMP/release.p12" -storepass:env SIGN_STORE_PASSWORD -alias "$SIGN_KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::error::Cannot open keystore or signing alias."
+            exit 1
+          fi
+          {
+            printf 'KEYSTORE_FILE=%s\n' "$RUNNER_TEMP/release.p12"
+            printf 'KEYSTORE_PASSWORD=%s\n' "$SIGN_STORE_PASSWORD"
+            printf 'KEY_ALIAS=%s\n' "$SIGN_KEY_ALIAS"
+            printf 'KEY_PASSWORD=%s\n' "$SIGN_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+          echo "::notice::Signing keystore validated; no key contents are logged."
+
       - name: Unit tests
         run: ./gradlew testDebugUnitTest
-      - name: Build APK
-        run: ./gradlew assembleDebug
+      - name: Build APKs
+        run: ./gradlew assembleDebug assembleRelease
+
+      - name: Verify signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          for APK in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
+            "$APKSIGNER" verify --print-certs "$APK" | grep -m1 "SHA-256" || true
+          done
+          if [ -n "${KEYSTORE_FILE:-}" ]; then
+            echo "::notice::APKs signed with the shared developer keystore."
+          else
+            echo "::warning::APKs use a generated debug key (not stable across runs)."
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
-          name: czytacz-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: czytacz-apk
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/release/*.apk
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"
