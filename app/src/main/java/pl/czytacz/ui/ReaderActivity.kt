@@ -19,6 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -123,8 +125,19 @@ class ReaderActivity : ComponentActivity() {
                         pageView.setHighlight(speech.chapter, speech.wordStart, speech.wordEnd)
                     } else pageView.clearHighlight()
                 }
-                LaunchedEffect(speech.error) {
-                    speech.error?.let { Toast.makeText(this@ReaderActivity, it, Toast.LENGTH_LONG).show(); app.speech.clearError() }
+                // An error in the voice-preview screen has no book id. Never consume it here.
+                if (speech.bookId == uri && speech.error != null) {
+                    val message = speech.error.orEmpty()
+                    AlertDialog(
+                        onDismissRequest = { app.speech.clearError() },
+                        title = { Text("Błąd czytania na głos") },
+                        text = { Text(message) },
+                        confirmButton = { TextButton(onClick = { app.speech.clearError() }) { Text("OK") } },
+                        dismissButton = { TextButton(onClick = {
+                            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                                .setPrimaryClip(android.content.ClipData.newPlainText("Czytacz TTS", message))
+                        }) { Text("Kopiuj błąd") } }
+                    )
                 }
                 BackHandler(enabled = menuVisible.value) { menuVisible.value = false }
 

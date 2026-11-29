@@ -140,7 +140,7 @@ class SpeechController(private val context: Context, private val models: ModelMa
 
     fun start(b: Book, from: BookPos, bookId: String? = null) {
         if ((context as? pl.czytacz.CzytaczApp)?.voices?.status?.value?.busy == true) {
-            _state.value = State(error = "Poczekaj na zakończenie tworzenia głosu")
+            _state.value = State(error = "Poczekaj na zakończenie tworzenia głosu", bookId = bookId)
             return
         }
         val previous = startJob
@@ -203,9 +203,10 @@ class SpeechController(private val context: Context, private val models: ModelMa
     }
 
     private fun fail(message: String) {
+        val id = _state.value.bookId
         stop()
         engine?.release(); engine = null; engineKey = null
-        _state.value = State(error = message)
+        _state.value = State(error = message, bookId = id)
     }
 
     private fun beginChapter(index: Int, offset: Int) {

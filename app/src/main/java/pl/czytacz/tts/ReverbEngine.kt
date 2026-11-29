@@ -34,6 +34,7 @@ class ReverbEngine(
     @Volatile private var stage = "Łączenie z procesem Reverb"
     @Volatile private var bound = false
     private var serial = 0
+    private val startedAt = System.currentTimeMillis()
     private val reply = Messenger(Handler(Looper.getMainLooper()) { msg ->
         if (msg.data.getString("client") != id) return@Handler true
         if (msg.what == ReverbWorker.STAGE) stage = msg.data.getString("stage") ?: stage
@@ -89,7 +90,13 @@ class ReverbEngine(
 
     private fun failure(): String {
         val detail = runCatching { File(context.cacheDir, "reverb-$id.stage").readText().take(500) }.getOrNull() ?: stage
-        return "Reverb ($programFile): proces nie odpowiada lub zakończył pracę. Etap: $detail. " +
+        val exit = if (android.os.Build.VERSION.SDK_INT >= 30) runCatching {
+            val am = context.getSystemService(android.app.ActivityManager::class.java)
+            am.getHistoricalProcessExitReasons(context.packageName, 0, 10)
+                .firstOrNull { it.processName == context.packageName + ":reverb" && it.timestamp >= startedAt }
+                ?.let { " Kod zakończenia: " + it.reason + ", status: " + it.status + "." }.orEmpty()
+        }.getOrDefault("") else ""
+        return "Reverb ($programFile): proces nie odpowiada lub zakończył pracę. Etap: $detail.$exit " +
             "Jeśli to Vulkan INT4, sprawdź INT8 XNNPACK (CPU)."
     }
 
@@ -124,6 +131,7 @@ class ReverbEngine(
             runCatching { context.unbindService(connection) }
             bound = false
         }
+        File(context.cacheDir, "reverb-$id.stage").delete()
     }
 
     companion object {
