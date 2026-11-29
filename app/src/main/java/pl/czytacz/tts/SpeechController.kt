@@ -3,6 +3,13 @@ package pl.czytacz.tts
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +35,7 @@ class SpeechController(private val context: Context, private val models: ModelMa
         val wordEnd: Int = 0,
         val error: String? = null,
         val engineLabel: String = "",
+        val bookId: String? = null,
     )
 
     private val _state = MutableStateFlow(State())
@@ -41,6 +49,16 @@ class SpeechController(private val context: Context, private val models: ModelMa
     private var chapter = 0
     private var startJob: Job? = null
     private var nextId = 1
+    private var session = 0L
+    private var lastBookId: String? = null
+    private val audioManager = context.getSystemService(AudioManager::class.java)
+    private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        .setOnAudioFocusChangeListener { change ->
+            if (change < 0 && _state.value.speaking) stop()
+        }.build()
+    private var hasFocus = false
     private val idToChunk = HashMap<Int, Int>()
 
     /** Where reading would resume: the last word that started. */
@@ -50,11 +68,11 @@ class SpeechController(private val context: Context, private val models: ModelMa
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     /** Engines may call back on any thread; all state changes happen on the main thread. */
-    private val listener = object : TtsListener {
-        override fun onUtteranceStart(id: Int) { main.post { utteranceStart(id) } }
-        override fun onWord(id: Int, start: Int, end: Int) { main.post { word(id, start, end) } }
-        override fun onUtteranceDone(id: Int) { main.post { utteranceDone(id) } }
-        override fun onError(message: String) { main.post { _state.value = _state.value.copy(error = message) } }
+    private fun listener(token: Long) = object : TtsListener {
+        override fun onUtteranceStart(id: Int) { main.post { if (token == session) utteranceStart(id) } }
+        override fun onWord(id: Int, start: Int, end: Int) { main.post { if (token == session) word(id, start, end) } }
+        override fun onUtteranceDone(id: Int) { main.post { if (token == session) utteranceDone(id) } }
+        override fun onError(message: String) { main.post { if (token == session) fail(message) } }
     }
 
     private fun utteranceStart(id: Int) {
@@ -64,7 +82,7 @@ class SpeechController(private val context: Context, private val models: ModelMa
 
     private fun word(id: Int, start: Int, end: Int) {
             val c = chunkOf(id) ?: return
-            publishWord(c.start + start, c.start + end)
+            publishWord(c.start + start.coerceIn(0, c.text.length), c.start + end.coerceIn(0, c.text.length))
     }
 
     private fun utteranceDone(id: Int) {
@@ -84,6 +102,7 @@ class SpeechController(private val context: Context, private val models: ModelMa
     private fun publishWord(start: Int, end: Int) {
         if (!_state.value.speaking) return
         lastPos = BookPos(chapter, start)
+        lastBookId = _state.value.bookId
         _state.value = _state.value.copy(chapter = chapter, wordStart = start, wordEnd = end)
     }
 
@@ -112,55 +131,88 @@ class SpeechController(private val context: Context, private val models: ModelMa
         else -> 260
     }
 
-    fun start(b: Book, from: BookPos) {
-        stopEngineOnly()
+    fun resumePosition(bookId: String): BookPos? = lastPos?.takeIf { lastBookId == bookId }
+
+    fun start(b: Book, from: BookPos, bookId: String? = null) {
+        val previous = startJob
+        stop()
+        if (b.chapters.isEmpty()) return
+        val token = session
+        val index = from.chapter.coerceIn(b.chapters.indices)
+        val position = BookPos(index, from.offset.coerceIn(0, b.chapters[index].text.length))
         book = b
         val settings = TtsSettings.load(context)
-        _state.value = State(speaking = true, loading = true, chapter = from.chapter, wordStart = from.offset, wordEnd = from.offset)
+        _state.value = State(speaking = true, loading = true, chapter = index,
+            wordStart = position.offset, wordEnd = position.offset, bookId = bookId)
         startJob = scope.launch {
+            var candidate: TtsEngine? = null
             try {
+                previous?.join()
+                ensureActive()
                 val key = settings.engineKey()
                 if (engine == null || engineKey != key) {
                     engine?.release()
-                    engine = null
+                    engine = null; engineKey = null
                     val e = createEngine(settings)
-                    e.init()
+                    candidate = e
+                    // Native initialization is not interruptible. Finish it before releasing.
+                    withContext(NonCancellable) { e.init() }
+                    ensureActive()
                     engine = e
                     engineKey = key
+                    candidate = null
                 }
-                engine!!.speed = settings.speed
-                engine!!.pitch = settings.pitch
-                _state.value = _state.value.copy(loading = false, engineLabel = engine!!.label)
+                val e = checkNotNull(engine)
+                e.speed = settings.speed
+                e.pitch = settings.pitch
                 ContextCompat.startForegroundService(context, Intent(context, ReadingService::class.java))
-                beginChapter(from.chapter, from.offset)
-            } catch (t: Throwable) {
+                if (audioManager.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+                    error("Nie uzyskano dostępu do dźwięku")
+                hasFocus = true
+                _state.value = _state.value.copy(loading = false, engineLabel = e.label)
+                beginChapter(position.chapter, position.offset)
+            } catch (t: CancellationException) {
+                throw t
+            } catch (t: Exception) {
                 Log.e("Czytacz", "TTS start", t)
-                engine?.release(); engine = null; engineKey = null
-                _state.value = State(error = t.message ?: t.toString())
+                if (token == session) fail(t.message ?: t.toString())
+            } catch (t: LinkageError) {
+                Log.e("Czytacz", "TTS native library", t)
+                if (token == session) fail(t.message ?: t.toString())
+            } finally {
+                candidate?.release()
             }
         }
+    }
+
+    private fun fail(message: String) {
+        stop()
+        engine?.release(); engine = null; engineKey = null
+        _state.value = State(error = message)
     }
 
     private fun beginChapter(index: Int, offset: Int) {
         val b = book ?: return
         val e = engine ?: return
         chapter = index
-        chunks = TextSplitter.split(b.chapters[index].text, offset, maxChunk(TtsSettings.load(context)))
+        chunks = TextSplitter.split(b.chapters[chapter].text, offset, maxChunk(TtsSettings.load(context)))
         idToChunk.clear()
-        if (chunks.isEmpty()) {
-            if (index + 1 < b.chapters.size) beginChapter(index + 1, 0) else stop()
-            return
+        while (chunks.isEmpty() && chapter + 1 < b.chapters.size) {
+            chapter++
+            chunks = TextSplitter.split(b.chapters[chapter].text, 0, maxChunk(TtsSettings.load(context)))
         }
+        if (chunks.isEmpty()) { stop(); return }
         val utterances = chunks.mapIndexed { i, c ->
             val id = nextId++
             idToChunk[id] = i
             Utterance(id, c.text)
         }
-        _state.value = _state.value.copy(chapter = index, wordStart = chunks[0].start, wordEnd = chunks[0].start)
-        e.speak(utterances, listener)
+        _state.value = _state.value.copy(chapter = chapter, wordStart = chunks[0].start, wordEnd = chunks[0].start)
+        e.speak(utterances, listener(session))
     }
 
     private fun stopEngineOnly() {
+        session++
         startJob?.cancel()
         engine?.stop()
         idToChunk.clear()
@@ -169,6 +221,7 @@ class SpeechController(private val context: Context, private val models: ModelMa
     fun stop() {
         stopEngineOnly()
         _state.value = State(error = _state.value.error)
+        if (hasFocus) { audioManager.abandonAudioFocusRequest(focusRequest); hasFocus = false }
         context.stopService(Intent(context, ReadingService::class.java))
     }
 

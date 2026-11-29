@@ -15,8 +15,10 @@ object TextSplitter {
      * never crossing a paragraph break.
      */
     fun split(text: String, from: Int, maxLen: Int): List<Chunk> {
+        require(maxLen > 0)
         val out = ArrayList<Chunk>()
         var i = from.coerceIn(0, text.length)
+        if (i == text.length) return out
         // Start at the beginning of the word containing `from`.
         while (i > 0 && !text[i - 1].isWhitespace()) i--
         while (i < text.length) {

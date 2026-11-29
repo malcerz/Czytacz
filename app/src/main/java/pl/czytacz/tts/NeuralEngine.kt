@@ -31,8 +31,8 @@ abstract class NeuralEngine : TtsEngine {
     /** The text an engine should actually speak for one page word. */
     protected open fun spokenForm(word: String): String = word
 
-    override var speed = 1f
-    override var pitch = 1f
+    @Volatile override var speed = 1f
+    @Volatile override var pitch = 1f
 
     private class Job(val generation: Int, val utt: Utterance, val listener: TtsListener)
     private class Segment(
@@ -47,6 +47,7 @@ abstract class NeuralEngine : TtsEngine {
     private val synthQueue = LinkedBlockingDeque<Job>()
     private val playQueue = LinkedBlockingDeque<Pair<Job, Synthesized>>(2)
     private val segments = ArrayList<Segment>()
+    private val audioLock = Any()
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var track: AudioTrack? = null
     @Volatile private var trackRate = 0
@@ -54,39 +55,71 @@ abstract class NeuralEngine : TtsEngine {
     @Volatile private var running = true
 
     private val synthThread = Thread({
+        try {
         while (running) {
             val job = try { synthQueue.take() } catch (_: InterruptedException) { continue }
             if (job.generation != generation.get()) continue
             try {
                 val words = TextSplitter.words(job.utt.text)
                 val spoken = words.joinToString(" ") { spokenForm(job.utt.text.substring(it.start, it.end)) }
-                val audio = synthesize(spoken) { job.generation != generation.get() || !running } ?: continue
+                val audio = synthesize(spoken) { job.generation != generation.get() || !running }
+                if (job.generation != generation.get() || !running) continue
+                check(audio != null && audio.samples.isNotEmpty() && audio.sampleRate > 0) { "Silnik nie wygenerował dźwięku" }
                 if (job.generation != generation.get()) continue
                 playQueue.putLast(job to audio)
             } catch (t: Throwable) {
                 Log.e("Czytacz", "synthesis failed", t)
-                main.post { job.listener.onError(t.message ?: t.toString()) }
+                if (running && job.generation == generation.get()) main.post {
+                    if (running && job.generation == generation.get()) job.listener.onError(t.message ?: t.toString())
+                }
             }
         }
+        } finally { releaseModel() }
     }, "tts-synth")
 
     private val playThread = Thread({
-        while (running) {
-            val (job, audio) = try { playQueue.take() } catch (_: InterruptedException) { continue }
-            if (job.generation != generation.get()) continue
-            val t = ensureTrack(audio.sampleRate, job.generation)
-            val words = TextSplitter.words(job.utt.text)
-            val seg = Segment(job, framesWritten, framesWritten + audio.samples.size, audio.sampleRate, words,
-                wordTimes(job.utt.text, words, audio))
-            synchronized(segments) { segments += seg }
-            var off = 0
-            val block = audio.sampleRate / 10
-            while (off < audio.samples.size && job.generation == generation.get() && running) {
-                val n = minOf(block, audio.samples.size - off)
-                val w = t.write(audio.samples, off, n, AudioTrack.WRITE_BLOCKING)
-                if (w <= 0) break
-                off += w
-                framesWritten += w
+        try {
+            while (running) {
+                val (job, audio) = try { playQueue.take() } catch (_: InterruptedException) { continue }
+                if (job.generation != generation.get()) continue
+                try {
+                    val t = synchronized(audioLock) {
+                        if (!running || job.generation != generation.get()) null
+                        else ensureTrack(audio.sampleRate, job.generation)
+                    } ?: continue
+                    val words = TextSplitter.words(job.utt.text)
+                    val times = wordTimes(job.utt.text, words, audio)
+                    synchronized(audioLock) {
+                        if (running && job.generation == generation.get()) {
+                            segments += Segment(job, framesWritten, framesWritten + audio.samples.size, audio.sampleRate, words, times)
+                        }
+                    }
+                    var off = 0
+                    val block = (audio.sampleRate / 10).coerceAtLeast(1)
+                    while (off < audio.samples.size && job.generation == generation.get() && running) {
+                        val n = minOf(block, audio.samples.size - off)
+                        val w = synchronized(audioLock) {
+                            if (!running || job.generation != generation.get()) 0
+                            else t.write(audio.samples, off, n, AudioTrack.WRITE_NON_BLOCKING).also {
+                                if (it > 0) framesWritten += it
+                            }
+                        }
+                        check(w >= 0) { "Błąd AudioTrack: $w" }
+                        if (w == 0) Thread.sleep(10) else off += w
+                    }
+                } catch (_: InterruptedException) {
+                    // stop/release can wake the player.
+                } catch (t: Throwable) {
+                    Log.e("Czytacz", "playback failed", t)
+                    main.post {
+                        if (running && job.generation == generation.get()) job.listener.onError(t.message ?: t.toString())
+                    }
+                }
+            }
+        } finally {
+            synchronized(audioLock) {
+                track?.let { runCatching { it.release() } }
+                track = null
             }
         }
     }, "tts-play")
@@ -94,7 +127,7 @@ abstract class NeuralEngine : TtsEngine {
     private val ticker = object : Runnable {
         override fun run() {
             try { tick() } catch (e: Exception) { Log.w("Czytacz", "tick", e) }
-            main.postDelayed(this, 30)
+            if (running) main.postDelayed(this, 30)
         }
     }
 
@@ -110,10 +143,7 @@ abstract class NeuralEngine : TtsEngine {
     private fun ensureTrack(rate: Int, gen: Int): AudioTrack {
         track?.let { if (trackRate == rate && trackGeneration == gen) return it }
         track?.let { old ->
-            if (trackGeneration == gen) {
-                // Same reading session, new sample rate: let the old track drain first.
-                while ((old.playbackHeadPosition.toLong() and 0xFFFFFFFFL) < framesWritten && running && gen == generation.get()) Thread.sleep(20)
-            }
+            check(trackGeneration != gen) { "Zmiana częstotliwości próbkowania w trakcie sesji" }
             track = null
             old.stop(); old.release()
         }
@@ -126,19 +156,22 @@ abstract class NeuralEngine : TtsEngine {
             .setBufferSizeInBytes(max(min, rate * 4 / 2))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
-        synchronized(segments) { segments.clear() }
+        segments.clear()
         framesWritten = 0
-        t.play()
+        try {
+            check(t.state == AudioTrack.STATE_INITIALIZED) { "Nie można uruchomić AudioTrack" }
+            t.play()
+        } catch (e: Throwable) { t.release(); throw e }
         trackRate = rate; trackGeneration = gen
         track = t
         return t
     }
 
-    private fun tick() {
-        val t = track ?: return
+    private fun tick() = synchronized(audioLock) {
+        val t = track ?: return@synchronized
         val head = t.playbackHeadPosition.toLong() and 0xFFFFFFFFL
         val done = ArrayList<Segment>()
-        val snapshot = synchronized(segments) { segments.toList() }
+        val snapshot = segments.toList()
         for (s in snapshot) {
             if (s.job.generation != generation.get()) { done += s; continue }
             if (head < s.startFrame) break
@@ -152,7 +185,7 @@ abstract class NeuralEngine : TtsEngine {
             }
             if (head >= s.endFrame) { done += s; s.job.listener.onUtteranceDone(s.job.utt.id) }
         }
-        if (done.isNotEmpty()) synchronized(segments) { segments.removeAll(done.toSet()) }
+        if (done.isNotEmpty()) segments.removeAll(done.toSet())
     }
 
     private fun wordTimes(text: String, words: List<WordSpan>, audio: Synthesized): DoubleArray {
@@ -195,19 +228,19 @@ abstract class NeuralEngine : TtsEngine {
         generation.incrementAndGet()
         synthQueue.clear()
         playQueue.clear()
-        synchronized(segments) { segments.clear() }
-        // Silence at once; the player thread replaces the track when the next utterance arrives.
-        try { track?.let { it.pause(); it.flush() } } catch (_: IllegalStateException) {}
+        synchronized(audioLock) {
+            segments.clear()
+            try { track?.let { it.pause(); it.flush() } } catch (_: IllegalStateException) {}
+        }
     }
 
     override fun release() {
         stop()
         running = false
-        try { track?.release() } catch (_: Exception) {}
-        track = null
         main.removeCallbacks(ticker)
+        // Native model belongs to the synthesis thread; AudioTrack to the player thread.
+        // Each releases its own resources in finally, after any in-flight call finishes.
         synthThread.interrupt(); playThread.interrupt()
-        releaseModel()
     }
 
     protected abstract fun releaseModel()

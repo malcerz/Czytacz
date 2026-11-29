@@ -24,6 +24,7 @@ class SystemTtsEngine(
 ) : TtsEngine {
     private var tts: TextToSpeech? = null
     @Volatile private var listener: TtsListener? = null
+    private val activeIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     override val label = "Systemowy TTS"
     override var speed = 1f
         set(v) { field = v; tts?.setSpeechRate(v) }
@@ -48,13 +49,13 @@ class SystemTtsEngine(
         engine.setSpeechRate(speed)
         engine.setPitch(pitch)
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String) { listener?.onUtteranceStart(utteranceId.toInt()) }
-            override fun onDone(utteranceId: String) { listener?.onUtteranceDone(utteranceId.toInt()) }
+            override fun onStart(utteranceId: String) { if (activeIds.contains(utteranceId)) listener?.onUtteranceStart(utteranceId.toInt()) }
+            override fun onDone(utteranceId: String) { if (activeIds.remove(utteranceId)) listener?.onUtteranceDone(utteranceId.toInt()) }
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String) { listener?.onError("Błąd syntezy mowy") }
-            override fun onError(utteranceId: String, errorCode: Int) { listener?.onError("Błąd syntezy mowy ($errorCode)") }
+            override fun onError(utteranceId: String) { if (activeIds.remove(utteranceId)) listener?.onError("Błąd syntezy mowy") }
+            override fun onError(utteranceId: String, errorCode: Int) { if (activeIds.remove(utteranceId)) listener?.onError("Błąd syntezy mowy ($errorCode)") }
             override fun onRangeStart(utteranceId: String, start: Int, end: Int, frame: Int) {
-                listener?.onWord(utteranceId.toInt(), start, end)
+                if (activeIds.contains(utteranceId)) listener?.onWord(utteranceId.toInt(), start, end)
             }
             override fun onStop(utteranceId: String, interrupted: Boolean) {}
         })
@@ -64,14 +65,18 @@ class SystemTtsEngine(
         this.listener = listener
         val engine = tts ?: return
         for (u in utterances) {
-            engine.speak(u.text, TextToSpeech.QUEUE_ADD, Bundle(), u.id.toString())
+            val id = u.id.toString()
+            activeIds.add(id)
+            if (engine.speak(u.text, TextToSpeech.QUEUE_ADD, Bundle(), id) == TextToSpeech.ERROR) {
+                activeIds.remove(id); listener.onError("Nie udało się dodać wypowiedzi do TTS"); return
+            }
         }
     }
 
-    override fun stop() { tts?.stop() }
+    override fun stop() { activeIds.clear(); tts?.stop() }
 
     override fun release() {
-        listener = null
+        activeIds.clear(); listener = null
         tts?.stop(); tts?.shutdown(); tts = null
     }
 

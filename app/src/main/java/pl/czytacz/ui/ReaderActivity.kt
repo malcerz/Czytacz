@@ -82,7 +82,7 @@ class ReaderActivity : ComponentActivity() {
 
             override fun onLongPressAt(pos: BookPos) {
                 val b = book ?: return
-                app.speech.start(b, pos)
+                app.speech.start(b, pos, uri)
                 Toast.makeText(this@ReaderActivity, "Czytam od tego miejsca", Toast.LENGTH_SHORT).show()
             }
 
@@ -106,6 +106,8 @@ class ReaderActivity : ComponentActivity() {
                     try {
                         val cached = app.openBook?.takeIf { it.first == uri }?.second
                         val b = cached ?: withContext(Dispatchers.IO) { BookParser.parse(this@ReaderActivity, Uri.parse(uri)) }
+                        val active = app.speech.state.value
+                        if (active.speaking && active.bookId != uri) app.speech.stop()
                         app.openBook = uri to b
                         book = b
                         val e = app.library.get(uri) ?: BookEntry(uri, b.title, b.author)
@@ -116,8 +118,8 @@ class ReaderActivity : ComponentActivity() {
                         error = "Nie udało się otworzyć książki: ${t.message}"
                     }
                 }
-                LaunchedEffect(speech.chapter, speech.wordStart, speech.wordEnd, speech.speaking) {
-                    if (speech.speaking && speech.chapter >= 0 && book != null && app.openBook?.first == uri) {
+                LaunchedEffect(speech.bookId, speech.chapter, speech.wordStart, speech.wordEnd, speech.speaking, loaded) {
+                    if (speech.speaking && speech.chapter >= 0 && book != null && speech.bookId == uri) {
                         pageView.setHighlight(speech.chapter, speech.wordStart, speech.wordEnd)
                     } else pageView.clearHighlight()
                 }
@@ -156,7 +158,7 @@ class ReaderActivity : ComponentActivity() {
                             },
                             onDeleteBookmark = { bm ->
                                 val e = entry ?: return@ReaderMenu
-                                val updated = e.copy(bookmarks = e.bookmarks - bm)
+                                val updated = (app.library.get(uri) ?: e).copy(bookmarks = e.bookmarks - bm)
                                 entry = updated; app.library.put(updated)
                             },
                             onGoTo = { pos -> pageView.goTo(pos); menuVisible.value = false },
@@ -173,10 +175,12 @@ class ReaderActivity : ComponentActivity() {
     private fun toggleSpeech() {
         val b = book ?: return
         val s = app.speech.state.value
-        if (s.speaking) app.speech.stop()
+        if (s.speaking && s.bookId == uri) app.speech.stop()
         else {
-            val from = pageView.currentPos() ?: BookPos(0, 0)
-            app.speech.start(b, from)
+            val pageStart = pageView.currentPos() ?: BookPos(0, 0)
+            val range = pageView.pageRange()
+            val from = app.speech.resumePosition(uri)?.takeIf { it.chapter == pageStart.chapter && range?.contains(it.offset) == true } ?: pageStart
+            app.speech.start(b, from, uri)
         }
     }
 

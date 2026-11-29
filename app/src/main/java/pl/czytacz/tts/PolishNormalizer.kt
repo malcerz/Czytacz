@@ -49,6 +49,7 @@ object PolishNormalizer {
 
     fun cardinal(value: Long): String {
         if (value == 0L) return ones[0]
+        if (value == Long.MIN_VALUE) return "minus " + value.toString().drop(1).map { ones[it - '0'] }.joinToString(" ")
         if (value < 0) return "minus " + cardinal(-value)
         if (value >= 1_000_000_000_000L) return value.toString().map { ones[it - '0'] }.joinToString(" ")
         val groups = ArrayList<Int>()
@@ -80,12 +81,12 @@ object PolishNormalizer {
             val s = m.value
             val sep = s.indexOfFirst { it == ',' || it == '.' }
             if (sep > 0 && s.length - sep - 1 in 1..2 && s.substring(0, sep).length <= 9) {
-                cardinal(s.substring(0, sep).toLong()) + " przecinek " + cardinal(s.substring(sep + 1).toLong())
+                cardinal(s.substring(0, sep).toLong()) + " przecinek " + if (s[sep + 1] == '0') s.substring(sep + 1).map { ones[it - '0'] }.joinToString(" ") else cardinal(s.substring(sep + 1).toLong())
             } else if (sep > 0) {
-                cardinal(s.filter { it.isDigit() }.take(12).toLong())
+                cardinal(s.substring(0, sep).toLongOrNull() ?: return@replace s) + " przecinek " + s.substring(sep + 1).map { ones[it - '0'] }.joinToString(" ")
             } else if (s.length > 12) s.map { ones[it - '0'] }.joinToString(" ")
             else cardinal(s.toLong())
-        }.replace("-", " ")
+        }
     }
 
     /** Drops bracket characters (as Reverb's own text preparation does). */

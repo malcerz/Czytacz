@@ -1,6 +1,7 @@
 package pl.czytacz.data
 
 import android.content.Context
+import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import pl.czytacz.book.BookPos
@@ -19,13 +20,18 @@ data class BookEntry(
 
 /** Recently opened books with their reading positions and bookmarks, kept as JSON. */
 class Library(private val context: Context) {
-    private val file get() = context.filesDir.resolve("library.json")
+    private val file get() = AtomicFile(context.filesDir.resolve("library.json"))
+
+    private fun write(json: String) {
+        val stream = file.startWrite()
+        try { stream.write(json.toByteArray(Charsets.UTF_8)); file.finishWrite(stream) }
+        catch (t: Throwable) { file.failWrite(stream); throw t }
+    }
 
     @Synchronized
     fun all(): List<BookEntry> {
-        if (!file.exists()) return emptyList()
         return try {
-            val arr = JSONArray(file.readText())
+            val arr = JSONArray(String(file.readFully(), Charsets.UTF_8))
             (0 until arr.length()).map { fromJson(arr.getJSONObject(it)) }.sortedByDescending { it.lastOpened }
         } catch (_: Exception) {
             emptyList()
@@ -39,14 +45,14 @@ class Library(private val context: Context) {
         val list = all().filterNot { it.uri == entry.uri } + entry
         val arr = JSONArray()
         list.forEach { arr.put(toJson(it)) }
-        file.writeText(arr.toString())
+        write(arr.toString())
     }
 
     @Synchronized
     fun remove(uri: String) {
         val arr = JSONArray()
         all().filterNot { it.uri == uri }.forEach { arr.put(toJson(it)) }
-        file.writeText(arr.toString())
+        write(arr.toString())
     }
 
     private fun toJson(e: BookEntry) = JSONObject().apply {
