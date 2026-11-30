@@ -2,6 +2,7 @@ import java.net.URI
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 
 plugins {
     id("com.android.application")
@@ -24,7 +25,7 @@ val prepareQnnAssets = tasks.register("prepareQnnAssets") {
         root.deleteRecursively()
         val dir = File(root, "qnn").apply { mkdirs() }
         if (etQnn) {
-            java.util.zip.ZipFile(qnnDspArchive.singleFile).use { zip ->
+            ZipFile(qnnDspArchive.singleFile).use { zip ->
                 val entries = zip.entries().asSequence().filter { !it.isDirectory && it.name.substringAfterLast('/').matches(Regex("libQnnHtpV73Skel\\.so")) }.toList()
                 check(entries.size == 1) { "Expected exactly one Hexagon V73 skeleton in QNN runtime" }
                 zip.getInputStream(entries.single()).use { input -> File(dir, "libQnnHtpV73Skel.so").outputStream().use { input.copyTo(it) } }
