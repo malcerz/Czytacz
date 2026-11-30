@@ -82,14 +82,6 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
         }
     }
 
-    val importFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            runCatching { app.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            app.speech.releaseEngine()
-            app.models.importFolder(uri)
-        }
-    }
-
     Scaffold(topBar = {
         TopAppBar(title = { Text("Głosy i czytanie") }, navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Wstecz") }
@@ -98,15 +90,12 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text("Czytacz ${pl.czytacz.BuildConfig.VERSION_NAME} · ${pl.czytacz.BuildConfig.BUILD_COMMIT}", style = MaterialTheme.typography.labelSmall)
             Text("Modele: Pobrane/Czytacz/Modele", style = MaterialTheme.typography.titleSmall)
-            Text("Wskaż folder Modele, aby wykryć wszystkie oryginalne pliki i kopie Czytacza. Oryginalne pliki i pojedyncze ZIP-y są obsługiwane; po imporcie zobaczysz raport dla Reverb INT4 i INT8.", style = MaterialTheme.typography.bodySmall)
-            Button(modifier = Modifier.fillMaxWidth(), enabled = progress == null && !voiceCreation.busy, onClick = {
-                importFolder.launch(android.net.Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2FCzytacz%2FModele"))
-            }) { Text("Wybierz folder modeli") }
+            Text("Wybierz silnik i użyj przycisku Wskaż pliki przy konkretnym modelu. Pliki nie muszą mieć oryginalnych nazw.", style = MaterialTheme.typography.bodySmall)
             if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 TextButton(onClick = { notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) { Text("Zezwól na powiadomienia o pobieraniu") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = progress == null && !voiceCreation.busy, onClick = { importModels.launch(arrayOf("*/*")) }) { Text("Importuj modele") }
+                OutlinedButton(enabled = progress == null && !voiceCreation.busy, onClick = { importModels.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")) }) { Text("Przywróć kopie ZIP") }
                 OutlinedButton(enabled = progress == null && !voiceCreation.busy, onClick = { app.models.backupInstalled() }) { Text("Zapisz kopie") }
             }
             progress?.let {
@@ -177,13 +166,13 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
                     Text("Dekoder dźwięku: Built with Higgs Materials licensed from Boson AI USA, Inc., Copyright Boson AI USA, Inc., " +
                         "All Rights Reserved and Meta Llama 3 licensed under the Meta Llama 3 Community License, Copyright Meta Platforms, Inc., All Rights Reserved.",
                         style = MaterialTheme.typography.labelSmall)
-                    ReverbVoiceSection(app, settings, ::update)
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     ModelCatalog.reverb.forEach { v ->
                         ModelRow(app, v, installedTick, progress?.takeIf { it.id == v.id }, busy = progress != null, selected = settings.reverbModel == v.id,
                             onSelect = { update(settings.copy(reverbModel = v.id)) }, onDownload = { download(v) },
                             onDelete = { app.speech.releaseEngine(); app.models.delete(v) })
                     }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    ReverbVoiceSection(app, settings, ::update)
                 }
             }
         }
@@ -241,11 +230,14 @@ private fun ModelRow(
     onSelect: () -> Unit, onDownload: () -> Unit, onDelete: () -> Unit,
 ) {
     val installed = remember(tick, progress) { app.models.isInstalled(v) }
+    var manual by remember(v.id) { mutableStateOf(false) }
+    if (manual) ManualModelDialog(app, v, onDismiss = { manual = false }, onInstall = { onSelect(); manual = false })
     Row(Modifier.fillMaxWidth().clickable(onClick = onSelect).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected = selected, onClick = onSelect)
         Column(Modifier.weight(1f)) {
             Text(v.title)
             Text("${v.detail} · ${v.sizeBytes / 1_000_000} MB", style = MaterialTheme.typography.bodySmall)
+            if (!installed) OutlinedButton(enabled = !busy, onClick = { manual = true }) { Text("Wskaż pliki") }
             if (progress != null) {
                 LinearProgressIndicator(progress = { if (progress.total > 0) (progress.bytes.toFloat() / progress.total).coerceIn(0f, 1f) else 0f }, modifier = Modifier.fillMaxWidth())
                 Text(progress.stage, style = MaterialTheme.typography.labelSmall)

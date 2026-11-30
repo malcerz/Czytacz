@@ -21,6 +21,8 @@ internal fun ReverbVoiceSection(app: CzytaczApp, settings: TtsSettings, update: 
     val revision by app.models.revision.collectAsState()
     val encoder = ModelCatalog.reverbEncoder
     val installed = remember(revision, progress) { app.models.isInstalled(encoder) }
+    var manualEncoder by remember { mutableStateOf(false) }
+    if (manualEncoder) ManualModelDialog(app, encoder, onDismiss = { manualEncoder = false }, onInstall = { manualEncoder = false })
     var profiles by remember { mutableStateOf(app.voices.all()) }
     var uri by remember { mutableStateOf<Uri?>(null) }
     var name by remember { mutableStateOf("") }
@@ -55,6 +57,7 @@ internal fun ReverbVoiceSection(app: CzytaczApp, settings: TtsSettings, update: 
     Text("Własny głos z WAV (3–20 s). Najlepiej 5–10 s czystej mowy jednej osoby. Używaj głosów, do których masz zgodę. Nagranie nie jest wysyłane do sieci.", style = MaterialTheme.typography.bodySmall)
     if (!installed) {
         Button(enabled = progress == null && !status.busy, onClick = { app.models.download(encoder) }) { Text("Pobierz enkoder (~654 MB)") }
+        OutlinedButton(enabled = progress == null && !status.busy, onClick = { manualEncoder = true }) { Text("Wskaż plik enkodera") }
         progress?.takeIf { it.id == encoder.id }?.let {
             LinearProgressIndicator(progress = { (it.bytes.toFloat()/it.total).coerceIn(0f,1f) }, modifier = Modifier.fillMaxWidth())
             Text(it.stage)

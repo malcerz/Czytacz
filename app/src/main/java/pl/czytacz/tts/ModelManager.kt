@@ -266,6 +266,38 @@ class ModelManager(private val context: Context) {
         }
     }
 
+    /** Explicit mapping from each model slot to a file selected by the user.
+     * The provider's displayed file name is not used to identify the model. */
+    @Synchronized fun importManual(v: ModelVariant, chosen: Map<String, Uri>) {
+        if (_progress.value != null) return
+        _error.value = null
+        _importResult.value = null
+        if (isInstalled(v)) {
+            _importResult.value = "Model jest już zainstalowany: " + v.title
+            return
+        }
+        if (v.files.any { it.name !in chosen }) {
+            _error.value = "Wskaż wszystkie wymagane pliki modelu."
+            return
+        }
+        _progress.value = Progress("import", 0, v.sizeBytes, "Instalowanie " + v.title)
+        scope.launch {
+            try {
+                importRaw(v, chosen.mapValues { ImportSource(it.value, false) })
+                check(isInstalled(v)) { "Nie udało się zatwierdzić modelu" }
+                _importResult.value = "Zainstalowano: " + v.title
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                _error.value = v.title + ": " + (e.message ?: e.javaClass.simpleName)
+            } finally {
+                synchronized(this@ModelManager) {
+                    _revision.value++
+                    _progress.value = null
+                }
+            }
+        }
+    }
+
     private fun displayName(uri: Uri): String =
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
