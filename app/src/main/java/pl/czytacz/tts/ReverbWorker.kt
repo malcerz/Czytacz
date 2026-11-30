@@ -58,7 +58,14 @@ class ReverbWorker : Service() {
                     active = client
                     reportStage = ::stage
                     val program = requireNotNull(b.getString("program"))
-                    require(program in listOf("reverb_vulkan_int4.pte","reverb_xnnpack_8da8w.pte")) { "Nieznany wariant Reverb" }
+                    require(program in listOf("reverb_vulkan_int4.pte","reverb_xnnpack_8da8w.pte","reverb_qnn_int4_v73.pte")) { "Nieznany wariant Reverb" }
+                    if (program.startsWith("reverb_qnn")) {
+                        require(pl.czytacz.BuildConfig.ET_QNN) { "Zainstaluj APK qnn-test" }
+                        stage("Inicjalizacja QNN HTP")
+                        android.system.Os.setenv("ADSP_LIBRARY_PATH", applicationInfo.nativeLibraryDir + ";/vendor/lib/rfsa/adsp;/vendor/dsp;/system/lib/rfsa/adsp", true)
+                    } else if (program.contains("vulkan")) {
+                        require(!pl.czytacz.BuildConfig.ET_QNN) { "Ten APK ma backend QNN zamiast Vulkan" }
+                    }
                     val dir = File(requireNotNull(b.getString("dir"))).canonicalFile
                     require(dir.path.startsWith(filesDir.resolve("models").canonicalPath + File.separator))
                     val voice = b.getString("voice")?.let { File(it).canonicalFile }

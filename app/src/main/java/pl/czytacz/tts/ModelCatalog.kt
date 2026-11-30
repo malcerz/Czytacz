@@ -101,6 +101,17 @@ object ModelCatalog {
         ),
     )
 
+    // QNN is compiled for the HTP architecture, not for the GPU. V73 is an
+    // experimental match for SM8635 (the distributed program targets SM8550).
+    val reverbQnn = ModelVariant(
+        id = "reverb-qnn-int4-v73", engine = EngineType.REVERB,
+        title = "Reverb · int4 (NPU, QNN V73)",
+        detail = "Hexagon HTP · SM8550 / SM8635 eksperymentalnie",
+        files = reverbCommon() + ModelFile("$HF/model/executorch/qnn/int4/reverb_qnn_int4_v73.pte",
+            "reverb_qnn_int4_v73.pte", 234_000_000),
+        program = "reverb_qnn_int4_v73.pte",
+    )
+
     val reverbEncoder = ModelVariant(
         id = "reverb-voice-encoder", engine = EngineType.REVERB,
         title = "Enkoder własnego głosu", detail = "Higgs Audio 2 · ONNX CPU",
@@ -109,7 +120,7 @@ object ModelCatalog {
             "codec_encoder.onnx", 654_000_000, sha256 = "1f55729f7ecc54e79af8ed2d6ce23841ae86a0ef221f7c817130314ea0a0dabd"
         )),
     )
-    val all: List<ModelVariant> = supertonic + piper + reverb
+    val all: List<ModelVariant> = supertonic + piper + reverb + reverbQnn
 
     fun byId(id: String?): ModelVariant? = all.firstOrNull { it.id == id }
 }

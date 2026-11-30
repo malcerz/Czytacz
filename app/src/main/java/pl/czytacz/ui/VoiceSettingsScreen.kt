@@ -166,7 +166,9 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
                     Text("Dekoder dźwięku: Built with Higgs Materials licensed from Boson AI USA, Inc., Copyright Boson AI USA, Inc., " +
                         "All Rights Reserved and Meta Llama 3 licensed under the Meta Llama 3 Community License, Copyright Meta Platforms, Inc., All Rights Reserved.",
                         style = MaterialTheme.typography.labelSmall)
-                    ModelCatalog.reverb.forEach { v ->
+                    val variants = if (pl.czytacz.BuildConfig.ET_QNN) listOf(ModelCatalog.reverbQnn, ModelCatalog.reverb[1]) else ModelCatalog.reverb
+                    if (pl.czytacz.BuildConfig.ET_QNN) Text("QNN V73 (eksperymentalnie SM8635). Ten APK nie zawiera Vulkan.", style = MaterialTheme.typography.bodySmall)
+                    variants.forEach { v ->
                         ModelRow(app, v, installedTick, progress?.takeIf { it.id == v.id }, busy = progress != null, selected = settings.reverbModel == v.id,
                             onSelect = { update(settings.copy(reverbModel = v.id)) }, onDownload = { download(v) },
                             onDelete = { app.speech.releaseEngine(); app.models.delete(v) })

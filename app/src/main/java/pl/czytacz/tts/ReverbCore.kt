@@ -26,6 +26,7 @@ internal class ReverbCore(private val dir: File, private val programFile: String
     private var model: Module? = null
     private var decoder: Module? = null
     private var tokenizer: BpeTokenizer? = null
+    private var qnn: QnnBackbone? = null
     private lateinit var reference: LongArray
     private var referenceFrames = 0
     private var referenceText = ""
@@ -48,7 +49,12 @@ internal class ReverbCore(private val dir: File, private val programFile: String
         val codec = File(dir, DECODER)
         require(program.isFile && program.length() > 0 && codec.isFile && codec.length() > 0) { "Brak plików Reverb" }
         stage("Ładowanie programu $programFile")
-        model = Module.load(program.absolutePath)
+        val m = Module.load(program.absolutePath)
+        model = m
+        if (programFile.startsWith("reverb_qnn")) {
+            stage("Odczyt statycznego schematu QNN")
+            qnn = QnnBackbone(m, program)
+        }
         stage("Ładowanie dekodera Higgs")
         decoder = Module.load(codec.absolutePath)
     }
@@ -88,10 +94,11 @@ internal class ReverbCore(private val dir: File, private val programFile: String
         val ids = tokenizer!!.encode(prompt).map { it.toLong() }.toLongArray()
 
         stage("prefill: tokens=${ids.size}, reference=$referenceFrames, output=$frames")
-        val kv = m.execute("prefill",
+        val session = qnn?.open(ids, reference, frames)
+        val kv = if (session == null) m.execute("prefill",
             EValue.from(Tensor.fromBlob(ids, longArrayOf(ids.size.toLong()))),
             EValue.from(Tensor.fromBlob(reference, longArrayOf(CODEBOOKS.toLong(), referenceFrames.toLong()))),
-        )[0]
+        )[0] else null
 
         val F = frames
         val tokens = LongArray(CODEBOOKS * F) { MASK }
@@ -100,10 +107,13 @@ internal class ReverbCore(private val dir: File, private val programFile: String
         for (step in 0 until STEPS) {
             if (isCancelled()) return null
             stage("step ${step + 1}/$STEPS, frames=$F")
-            val out = m.execute("step", EValue.from(Tensor.fromBlob(tokens, longArrayOf(CODEBOOKS.toLong(), F.toLong()))), kv)
-            val conf = out[0].toTensor().dataAsFloatArray
-            val best = out[1].toTensor().dataAsLongArray
-            val held = out[2].toTensor().dataAsFloatArray
+            val pass = if (session != null) session.step(tokens) else {
+                val out = m.execute("step", EValue.from(Tensor.fromBlob(tokens, longArrayOf(CODEBOOKS.toLong(), F.toLong()))), checkNotNull(kv))
+                QnnBackbone.Pass(out[0].toTensor().dataAsFloatArray, out[1].toTensor().dataAsLongArray, out[2].toTensor().dataAsFloatArray)
+            }
+            val conf = pass.conf
+            val best = pass.best
+            val held = pass.held
             require(conf.size == slots && best.size == slots && held.size == slots) { "Nieprawidłowe wymiary wyjścia step: ${conf.size}/${best.size}/${held.size}, oczekiwano $slots" }
             val last = step == STEPS - 1
             val masked = BooleanArray(slots) { tokens[it] == MASK }
@@ -132,13 +142,15 @@ internal class ReverbCore(private val dir: File, private val programFile: String
         }
         if (isCancelled()) return null
         stage("polish: frames=$F")
-        val fine = m.execute("polish",
-            EValue.from(Tensor.fromBlob(tokens, longArrayOf(CODEBOOKS.toLong(), F.toLong()))),
-            EValue.from(Tensor.fromBlob(longArrayOf(referenceFrames.toLong()), longArrayOf(1))),
-            kv,
-        )[0].toTensor().dataAsLongArray
-        require(fine.size == 6 * F) { "Nieprawidłowy wymiar polish: ${fine.size}" }
-        System.arraycopy(fine, 0, tokens, 2 * F, 6 * F)
+        if (session != null) session.polish(tokens) else {
+            val fine = m.execute("polish",
+                EValue.from(Tensor.fromBlob(tokens, longArrayOf(CODEBOOKS.toLong(), F.toLong()))),
+                EValue.from(Tensor.fromBlob(longArrayOf(referenceFrames.toLong()), longArrayOf(1))),
+                checkNotNull(kv),
+            )[0].toTensor().dataAsLongArray
+            require(fine.size == 6 * F) { "Nieprawidłowy wymiar polish: ${fine.size}" }
+            System.arraycopy(fine, 0, tokens, 2 * F, 6 * F)
+        }
         if (isCancelled()) return null
         stage("Dekodowanie Higgs: frames=$F")
         val audio = dec.execute("forward", EValue.from(Tensor.fromBlob(tokens, longArrayOf(CODEBOOKS.toLong(), F.toLong()))))[0]
@@ -150,7 +162,7 @@ internal class ReverbCore(private val dir: File, private val programFile: String
 
     fun close() {
         try { model?.destroy() } finally { decoder?.destroy() }
-        model = null; decoder = null
+        model = null; decoder = null; qnn = null
     }
 
     companion object {

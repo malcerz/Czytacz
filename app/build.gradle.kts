@@ -11,6 +11,7 @@ plugins {
 
 // sherpa-onnx (Piper / Supertonic) ships its Android AAR only as a GitHub release asset.
 val etVersion = providers.gradleProperty("etVersion").orElse("1.5.1").get()
+val etQnn = providers.gradleProperty("etQnn").orElse("false").get().toBoolean()
 val sherpaVersion = "1.13.7"
 val sherpaAar = file("libs/sherpa-onnx-$sherpaVersion.aar")
 if (!sherpaAar.exists()) {
@@ -48,7 +49,8 @@ android {
         targetSdk = 35
         val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
         versionCode = runNumber + 2
-        versionName = "0.1.${runNumber + 1}" + if (etVersion == "1.5.1") "" else "-vk-test"
+        versionName = "0.1.${runNumber + 1}" + if (etQnn) "-qnn-test" else if (etVersion == "1.5.1") "" else "-vk-test"
+        buildConfigField("boolean", "ET_QNN", etQnn.toString())
         buildConfigField("String", "ET_VERSION", "\"$etVersion\"")
         buildConfigField("String", "BUILD_COMMIT", "\"${System.getenv("GITHUB_SHA")?.take(7) ?: "local"}\"")
         // Phone build is arm64 only; -Pabis=arm64-v8a,x86_64 adds the emulator ABI.
@@ -100,7 +102,10 @@ kotlin {
 dependencies {
     implementation(files(sherpaSharedAar))
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
-    implementation("org.pytorch:executorch-android-vulkan:$etVersion")
+    if (etQnn) {
+        implementation("org.pytorch:executorch-android-qnn:$etVersion")
+        implementation("com.qualcomm.qti:qnn-runtime:2.51.0")
+    } else implementation("org.pytorch:executorch-android-vulkan:$etVersion")
     implementation("com.facebook.fbjni:fbjni:0.7.0")
     implementation("com.facebook.soloader:nativeloader:0.10.5")
     implementation("org.apache.commons:commons-compress:1.28.0")
