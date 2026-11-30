@@ -3,6 +3,7 @@ package pl.czytacz.tts
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.provider.DocumentsContract
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Job
@@ -38,6 +39,9 @@ class ModelManager(private val context: Context) {
     fun dir(v: ModelVariant) = File(root, v.id)
     fun isInstalled(v: ModelVariant) = File(dir(v), ".complete").exists()
     fun clearError() { _error.value = null }
+    private val _importResult = MutableStateFlow<String?>(null)
+    val importResult: StateFlow<String?> = _importResult
+    fun clearImportResult() { _importResult.value = null }
 
     fun modelDir(v: ModelVariant): File {
         val d = dir(v)
@@ -128,43 +132,78 @@ class ModelManager(private val context: Context) {
         }
     }
 
-    /** Accept portable archives as well as unchanged vendor files selected together in SAF. */
+    /** SAF tree permission allows scanning the public folder without broad storage access. */
+    @Synchronized fun importFolder(tree: Uri) {
+        if (_progress.value != null) return
+        startImport {
+            val rootId = DocumentsContract.getTreeDocumentId(tree)
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId)
+            val docs = ArrayList<Pair<String, Uri>>()
+            val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+            context.contentResolver.query(children, columns, null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    coroutineContext.ensureActive()
+                    if (cursor.getString(2) != DocumentsContract.Document.MIME_TYPE_DIR) {
+                        docs += cursor.getString(1) to DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0))
+                    }
+                }
+            } ?: error("Nie można odczytać wybranego katalogu")
+            docs
+        }
+    }
+
+    /** Portable archives and original vendor files can be selected in one operation. */
     @Synchronized fun importArchives(uris: List<Uri>) {
         if (_progress.value != null || uris.isEmpty()) return
+        startImport { uris.map { displayName(it) to it } }
+    }
+
+    private fun startImport(source: suspend () -> List<Pair<String, Uri>>) {
         _error.value = null
-        _progress.value = Progress("import", 0, uris.size.toLong(), "Importowanie modeli")
+        _importResult.value = null
+        _progress.value = Progress("import", 0, 0, "Skanowanie modeli")
         scope.launch {
             val errors = mutableListOf<String>()
+            val before = (ModelCatalog.all + ModelCatalog.reverbEncoder).filter { isInstalled(it) }.map { it.id }.toSet()
             try {
+                val docs = source()
+                val variants = ModelCatalog.all + ModelCatalog.reverbEncoder
+                val rawNames = variants.flatMap { it.files }.map { it.name }.toSet()
+                val backupNames = variants.map { it.id + ".zip" }.toSet()
                 val raw = linkedMapOf<String, Uri>()
-                for ((i, uri) in uris.withIndex()) {
-                    _progress.value = Progress("import", i.toLong(), uris.size.toLong(), "Import pliku " + (i + 1) + "/" + uris.size)
+                for ((name, uri) in docs) {
+                    if (name in rawNames) raw.putIfAbsent(name, uri)
+                }
+                // Restore full Czytacz archives first; ignore arbitrary per-file ZIP duplicates.
+                for ((name, uri) in docs.filter { it.first in backupNames }) {
                     try {
-                        val name = displayName(uri)
-                        if (name.endsWith(".zip", true)) ModelArchives.restore(context, uri, root)
-                        else {
-                            require(name !in raw) { "Wybrano dwa pliki o nazwie $name" }
-                            raw[name] = uri
-                        }
+                        _progress.value = Progress("import", 0, 0, "Import: $name")
+                        ModelArchives.restore(context, uri, root)
                     } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { errors += (e.message ?: "Nieznany błąd") }
+                    catch (e: Exception) { errors += "$name: " + (e.message ?: "Błąd importu") }
                 }
-                if (raw.isNotEmpty()) {
-                    val variants = ModelCatalog.all + ModelCatalog.reverbEncoder
-                    val selected = variants.filter { v ->
-                        val key = v.program ?: v.files.singleOrNull()?.name
-                        key != null && raw.containsKey(key)
-                    }
-                    val recognized = variants.flatMap { it.files }.map { it.name }.toSet()
-                    raw.keys.filterNot { it in recognized }.forEach { errors += "Nieznany plik: $it" }
-                    if (selected.isEmpty()) errors += "Wskaż plik główny modelu PTE, ONNX lub TAR.BZ2."
-                    for (v in selected) {
-                        try { importRaw(v, raw) }
-                        catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { errors += v.title + ": " + (e.message ?: "Błąd importu") }
-                    }
+                val selected = variants.filter { v ->
+                    val key = v.program ?: v.files.singleOrNull()?.name
+                    key != null && raw.containsKey(key)
                 }
-            } finally {
+                for (v in selected) {
+                    if (isInstalled(v)) continue
+                    try { importRaw(v, raw) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { errors += v.title + ": " + (e.message ?: "Błąd importu") }
+                }
+                val installed = variants.filter { isInstalled(it) }
+                val added = installed.filter { it.id !in before }
+                val recognized = docs.count { it.first in rawNames || it.first in backupNames }
+                if (recognized == 0) errors += "Nie znaleziono oryginalnych plików modeli ani kopii Czytacza w wybranym miejscu."
+                else if (added.isEmpty() && selected.none { isInstalled(it) } && docs.none { (name, _) -> name in backupNames && installed.any { it.id + ".zip" == name } } && errors.isEmpty())
+                    errors += "Nie znaleziono pełnego modelu. Dla Reverb potrzebne są PTE modelu, PTE dekodera, tokenizer.json i profil głosu."
+                if (added.isNotEmpty()) _importResult.value = "Zainstalowano " + added.size + " modeli:\n" + added.joinToString("\n") { it.title }
+                else if (errors.isEmpty()) _importResult.value = "Wybrane modele są już zainstalowane."
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { errors += (e.message ?: "Błąd importu") }
+            finally {
                 synchronized(this@ModelManager) {
                     if (errors.isNotEmpty()) _error.value = errors.joinToString("\n")
                     _revision.value++; _progress.value = null

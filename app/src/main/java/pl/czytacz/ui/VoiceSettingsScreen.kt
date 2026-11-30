@@ -68,6 +68,7 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
     val progress by app.models.progress.collectAsState()
     val installedTick by app.models.revision.collectAsState()
     val error by app.models.error.collectAsState()
+    val importResult by app.models.importResult.collectAsState()
     val speech by app.speech.state.collectAsState()
     val voiceCreation by app.voices.status.collectAsState()
 
@@ -81,6 +82,14 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
         }
     }
 
+    val importFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching { app.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            app.speech.releaseEngine()
+            app.models.importFolder(uri)
+        }
+    }
+
     Scaffold(topBar = {
         TopAppBar(title = { Text("Głosy i czytanie") }, navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Wstecz") }
@@ -89,7 +98,8 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text("Czytacz ${pl.czytacz.BuildConfig.VERSION_NAME} · ${pl.czytacz.BuildConfig.BUILD_COMMIT}", style = MaterialTheme.typography.labelSmall)
             Text("Modele: Pobrane/Czytacz/Modele", style = MaterialTheme.typography.titleSmall)
-            Text("Kopie zostają po odinstalowaniu. Importuj ZIP Czytacza lub oryginalne PTE, ONNX i TAR.BZ2. Dla Reverb zaznacz jednocześnie wszystkie cztery pliki.", style = MaterialTheme.typography.bodySmall)
+            Text("Wskaż folder Modele, aby wykryć wszystkie oryginalne pliki i kopie Czytacza. Zbędne ZIP-y pojedynczych plików są pomijane.", style = MaterialTheme.typography.bodySmall)
+            Button(modifier = Modifier.fillMaxWidth(), enabled = progress == null && !voiceCreation.busy, onClick = { importFolder.launch(null) }) { Text("Wybierz folder modeli") }
             if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 TextButton(onClick = { notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) { Text("Zezwól na powiadomienia o pobieraniu") }
             }
@@ -175,6 +185,9 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
                 }
             }
         }
+    }
+    importResult?.let { result ->
+        if (error == null) AlertDialog(onDismissRequest = { app.models.clearImportResult() }, confirmButton = { TextButton(onClick = { app.models.clearImportResult() }) { Text("OK") } }, title = { Text("Import modeli") }, text = { Text(result) })
     }
     error?.let { e ->
         AlertDialog(onDismissRequest = { app.models.clearError() }, confirmButton = { TextButton(onClick = { app.models.clearError() }) { Text("OK") } }, text = { Text(e) })
