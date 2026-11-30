@@ -1,0 +1,35 @@
+name: Reverb NPU test APK
+
+on:
+  push:
+    branches: ['claude/project-thread-n0uaz3', 'npu-test/**']
+    paths: ['npu-test/**', '.github/workflows/npu-test.yml', 'settings.gradle.kts']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install patchelf (rne variant)
+        run: pip install patchelf
+      - name: Build both runtime variants
+        run: ./gradlew :npu-test:testEtDebugUnitTest :npu-test:assembleEtRelease :npu-test:assembleRneRelease
+      - name: Name APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          SHA="$(git rev-parse --short HEAD)"
+          cp npu-test/build/outputs/apk/et/release/npu-test-et-release.apk "dist/ReverbNPU-et-${GITHUB_RUN_NUMBER}-$SHA.apk"
+          cp npu-test/build/outputs/apk/rne/release/npu-test-rne-release.apk "dist/ReverbNPU-rne-${GITHUB_RUN_NUMBER}-$SHA.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/ReverbNPU-*.apk
+          archive: false
+          if-no-files-found: error
