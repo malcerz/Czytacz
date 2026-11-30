@@ -19,7 +19,7 @@
         android:allowBackup="true"
         android:icon="@drawable/ic_launcher"
         android:roundIcon="@drawable/ic_launcher"
-        android:label="Czytacz"
+        android:label="${appLabel}"
         android:extractNativeLibs="true"
         android:theme="@style/Theme.Czytacz">
 

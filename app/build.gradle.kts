@@ -65,7 +65,8 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "pl.czytacz"
+        applicationId = if (etQnn) "pl.czytacz.qnn" else "pl.czytacz"
+        manifestPlaceholders["appLabel"] = if (etQnn) "Czytacz QNN" else "Czytacz"
         minSdk = 28
         targetSdk = 35
         val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0

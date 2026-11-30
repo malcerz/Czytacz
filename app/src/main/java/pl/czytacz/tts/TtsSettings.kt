@@ -18,7 +18,7 @@ data class TtsSettings(
         private const val PREFS = "tts_settings"
         fun load(c: Context): TtsSettings {
             val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val d = TtsSettings()
+            val d = if (pl.czytacz.BuildConfig.ET_QNN) TtsSettings(engine = EngineType.REVERB, reverbModel = "reverb-qnn-int4-v73") else TtsSettings()
             return TtsSettings(
                 engine = EngineType.entries.firstOrNull { it.name == p.getString("engine", null) } ?: d.engine,
                 systemEngine = p.getString("systemEngine", null),

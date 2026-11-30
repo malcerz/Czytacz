@@ -150,6 +150,11 @@ jobs:
           grep -Fx 'lib/arm64-v8a/libQnnHtpV73Stub.so' "$RUNNER_TEMP/qnn-apk-libs.txt"
           grep -Fx 'assets/qnn/libQnnHtpV73Skel.so' "$RUNNER_TEMP/qnn-apk-libs.txt"
           python3 tools/verify_qnn_apk.py app/build/outputs/apk/release/app-release.apk
+          unzip -tq app/build/outputs/apk/release/app-release.apk
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+          "$BUILD_TOOLS/aapt" dump badging app/build/outputs/apk/release/app-release.apk | tee "$RUNNER_TEMP/qnn-badging.txt"
+          grep -F "package: name='pl.czytacz.qnn'" "$RUNNER_TEMP/qnn-badging.txt"
+          "$BUILD_TOOLS/zipalign" -c -P 16 4 app/build/outputs/apk/release/app-release.apk
           APK=app/build/outputs/apk/release/app-release.apk
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
           REPORT="$("$APKSIGNER" verify --print-certs "$APK")"
