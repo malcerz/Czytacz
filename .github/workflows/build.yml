@@ -146,52 +146,8 @@ jobs:
           ./gradlew -PetVersion=1.5.1 -PetQnn=true testDebugUnitTest assembleRelease
           # Refuse to publish an APK that does not contain the Qualcomm HTP runtime.
           unzip -Z1 app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/qnn-apk-libs.txt"
-          grep -E 'lib/arm64-v8a/libQnnHtp\.so
-          APK=app/build/outputs/apk/release/app-release.apk
-          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          REPORT="$("$APKSIGNER" verify --print-certs "$APK")"
-          if [ -n "${KEYSTORE_FILE:-}" ]; then
-            EXPECTED="$(keytool -exportcert -keystore "$KEYSTORE_FILE" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d ' ' -f1)"
-            ACTUAL="$(printf '%s\n' "$REPORT" | sed -n -E 's/^(Signer #1|V[123] Signer:) certificate SHA-256 digest: //p' | sort -u)"
-            test -n "$ACTUAL"
-            test "$EXPECTED" = "$ACTUAL"
-          fi
-          SHA="$(git rev-parse --short HEAD)"
-          cp "$APK" "dist/Czytacz-qnn-test-$GITHUB_RUN_NUMBER-$SHA.apk"
-      - name: Upload experimental QNN APK (no ZIP)
-        if: steps.qnn_test.outcome == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          path: dist/Czytacz-qnn-test-*.apk
-          archive: false
-          if-no-files-found: error
-      - name: Remove keystore
-        if: always()
-        run: rm -f "$RUNNER_TEMP/release.p12"
- "$RUNNER_TEMP/qnn-apk-libs.txt"
-          grep -E 'lib/arm64-v8a/libQnnHtpV73Stub\.so
-          APK=app/build/outputs/apk/release/app-release.apk
-          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          REPORT="$("$APKSIGNER" verify --print-certs "$APK")"
-          if [ -n "${KEYSTORE_FILE:-}" ]; then
-            EXPECTED="$(keytool -exportcert -keystore "$KEYSTORE_FILE" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d ' ' -f1)"
-            ACTUAL="$(printf '%s\n' "$REPORT" | sed -n -E 's/^(Signer #1|V[123] Signer:) certificate SHA-256 digest: //p' | sort -u)"
-            test -n "$ACTUAL"
-            test "$EXPECTED" = "$ACTUAL"
-          fi
-          SHA="$(git rev-parse --short HEAD)"
-          cp "$APK" "dist/Czytacz-qnn-test-$GITHUB_RUN_NUMBER-$SHA.apk"
-      - name: Upload experimental QNN APK (no ZIP)
-        if: steps.qnn_test.outcome == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          path: dist/Czytacz-qnn-test-*.apk
-          archive: false
-          if-no-files-found: error
-      - name: Remove keystore
-        if: always()
-        run: rm -f "$RUNNER_TEMP/release.p12"
- "$RUNNER_TEMP/qnn-apk-libs.txt"
+          grep -Fx 'lib/arm64-v8a/libQnnHtp.so' "$RUNNER_TEMP/qnn-apk-libs.txt"
+          grep -Fx 'lib/arm64-v8a/libQnnHtpV73Stub.so' "$RUNNER_TEMP/qnn-apk-libs.txt"
           APK=app/build/outputs/apk/release/app-release.apk
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
           REPORT="$("$APKSIGNER" verify --print-certs "$APK")"
