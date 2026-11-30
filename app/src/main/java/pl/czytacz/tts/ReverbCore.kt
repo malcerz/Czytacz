@@ -54,6 +54,9 @@ internal class ReverbCore(private val dir: File, private val programFile: String
         if (programFile.startsWith("reverb_qnn")) {
             stage("Odczyt statycznego schematu QNN")
             qnn = QnnBackbone(m, program)
+            val backends = m.getMethodMetadata("prefill").backends
+            require(backends.any { it.contains("qnn", true) }) { "Program nie deklaruje backendu QNN: " + backends.joinToString() }
+            stage("QNN: " + backends.joinToString())
         }
         stage("Ładowanie dekodera Higgs")
         decoder = Module.load(codec.absolutePath)

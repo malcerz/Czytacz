@@ -110,7 +110,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew -PetVersion=1.6.0 testDebugUnitTest assembleRelease
+          # Maven does not yet publish this release. Use the official AAR if present.
+          mkdir -p "$RUNNER_TEMP/et-vulkan"
+          cd "$RUNNER_TEMP/et-vulkan"
+          BASE=https://ossci-android.s3.amazonaws.com/executorch/release/1.6.0-vulkan
+          curl --fail --location --retry 2 --max-time 300 "$BASE/executorch.aar" -o executorch.aar
+          curl --fail --location --retry 2 --max-time 30 "$BASE/executorch.aar.sha256sums" -o executorch.aar.sha256sums
+          sha256sum -c executorch.aar.sha256sums
+          cd "$GITHUB_WORKSPACE"
+          ./gradlew -PetVersion=1.6.0 -PetAar="$RUNNER_TEMP/et-vulkan/executorch.aar" testDebugUnitTest assembleRelease
           APK=app/build/outputs/apk/release/app-release.apk
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
           REPORT="$("$APKSIGNER" verify --print-certs "$APK")"
@@ -129,13 +137,61 @@ jobs:
           path: dist/Czytacz-vulkan-test-*.apk
           archive: false
           if-no-files-found: error
-      - name: Build experimental QNN APK (ExecuTorch 1.6.0)
+      - name: Build experimental QNN APK (ExecuTorch 1.5.1 / QNN 2.37)
         id: qnn_test
         continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew -PetVersion=1.6.0 -PetQnn=true testDebugUnitTest assembleRelease
+          ./gradlew -PetVersion=1.5.1 -PetQnn=true testDebugUnitTest assembleRelease
+          # Refuse to publish an APK that does not contain the Qualcomm HTP runtime.
+          unzip -Z1 app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/qnn-apk-libs.txt"
+          grep -E 'lib/arm64-v8a/libQnnHtp\.so
+          APK=app/build/outputs/apk/release/app-release.apk
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          REPORT="$("$APKSIGNER" verify --print-certs "$APK")"
+          if [ -n "${KEYSTORE_FILE:-}" ]; then
+            EXPECTED="$(keytool -exportcert -keystore "$KEYSTORE_FILE" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d ' ' -f1)"
+            ACTUAL="$(printf '%s\n' "$REPORT" | sed -n -E 's/^(Signer #1|V[123] Signer:) certificate SHA-256 digest: //p' | sort -u)"
+            test -n "$ACTUAL"
+            test "$EXPECTED" = "$ACTUAL"
+          fi
+          SHA="$(git rev-parse --short HEAD)"
+          cp "$APK" "dist/Czytacz-qnn-test-$GITHUB_RUN_NUMBER-$SHA.apk"
+      - name: Upload experimental QNN APK (no ZIP)
+        if: steps.qnn_test.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/Czytacz-qnn-test-*.apk
+          archive: false
+          if-no-files-found: error
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"
+ "$RUNNER_TEMP/qnn-apk-libs.txt"
+          grep -E 'lib/arm64-v8a/libQnnHtpV73Stub\.so
+          APK=app/build/outputs/apk/release/app-release.apk
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          REPORT="$("$APKSIGNER" verify --print-certs "$APK")"
+          if [ -n "${KEYSTORE_FILE:-}" ]; then
+            EXPECTED="$(keytool -exportcert -keystore "$KEYSTORE_FILE" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d ' ' -f1)"
+            ACTUAL="$(printf '%s\n' "$REPORT" | sed -n -E 's/^(Signer #1|V[123] Signer:) certificate SHA-256 digest: //p' | sort -u)"
+            test -n "$ACTUAL"
+            test "$EXPECTED" = "$ACTUAL"
+          fi
+          SHA="$(git rev-parse --short HEAD)"
+          cp "$APK" "dist/Czytacz-qnn-test-$GITHUB_RUN_NUMBER-$SHA.apk"
+      - name: Upload experimental QNN APK (no ZIP)
+        if: steps.qnn_test.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/Czytacz-qnn-test-*.apk
+          archive: false
+          if-no-files-found: error
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"
+ "$RUNNER_TEMP/qnn-apk-libs.txt"
           APK=app/build/outputs/apk/release/app-release.apk
           APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
           REPORT="$("$APKSIGNER" verify --print-certs "$APK")"

@@ -12,6 +12,7 @@ plugins {
 // sherpa-onnx (Piper / Supertonic) ships its Android AAR only as a GitHub release asset.
 val etVersion = providers.gradleProperty("etVersion").orElse("1.5.1").get()
 val etQnn = providers.gradleProperty("etQnn").orElse("false").get().toBoolean()
+val etAar = providers.gradleProperty("etAar").orNull
 val sherpaVersion = "1.13.7"
 val sherpaAar = file("libs/sherpa-onnx-$sherpaVersion.aar")
 if (!sherpaAar.exists()) {
@@ -102,10 +103,10 @@ kotlin {
 dependencies {
     implementation(files(sherpaSharedAar))
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
-    if (etQnn) {
-        implementation("org.pytorch:executorch-android-qnn:$etVersion")
-        implementation("com.qualcomm.qti:qnn-runtime:2.51.0")
-    } else implementation("org.pytorch:executorch-android-vulkan:$etVersion")
+    if (etAar != null) implementation(files(etAar))
+    else if (etQnn) implementation("org.pytorch:executorch-android-qnn:$etVersion")
+    else implementation("org.pytorch:executorch-android-vulkan:$etVersion")
+    if (etQnn) implementation("com.qualcomm.qti:qnn-runtime:" + if (etVersion == "1.5.1") "2.37.0" else "2.51.0")
     implementation("com.facebook.fbjni:fbjni:0.7.0")
     implementation("com.facebook.soloader:nativeloader:0.10.5")
     implementation("org.apache.commons:commons-compress:1.28.0")

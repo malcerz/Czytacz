@@ -34,11 +34,12 @@ internal object PteShapes {
         fun item(v: Int, i: Int): Int { require(i in 0 until size(v)); return v+4+4*i }
         val plans = vector(b.getInt(0),1)
         require(size(plans) in 1..128)
-        return (0 until size(plans)).map { i ->
+        return (0 until size(plans)).mapNotNull { i ->
             val plan = indirect(item(plans,i))
             val n = indirect(field(plan,0)); val len = size(n)
             require(len in 1..128)
             val name = ByteArray(len).also { bytes -> for (j in bytes.indices) bytes[j] = b.get(n+4+j) }.toString(Charsets.UTF_8)
+            if (name != "prefill" && !name.startsWith("step")) return@mapNotNull null
             val values = vector(plan,2); val inputs = vector(plan,3)
             require(size(inputs) <= 128)
             val shapes = (0 until size(inputs)).map { j ->
@@ -75,6 +76,8 @@ internal class QnnBackbone(private val module: Module, file: File) {
         require(prefill.size == 3 && prefix in 2..2048 && prefix % 2 == 0 &&
             prefill[1].contentEquals(intArrayOf(8,prefix)) && prefill[2].contentEquals(intArrayOf(2)) && buckets.isNotEmpty()) { "Niezgodny prefill QNN" }
     }
+    val maxPrompt: Int get() = half
+    val maxFrames: Int get() = buckets.last().frames
     private fun ints(data: IntArray,vararg dims: Long) = EValue.from(Tensor.fromBlob(data,dims))
     fun open(ids: LongArray, ref: LongArray, frames: Int): Session {
         val references = ref.size/8
