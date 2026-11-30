@@ -55,6 +55,7 @@ class ReverbWorker : Service() {
             when (msg.what) {
                 INIT -> {
                     closeCore()
+                    File(cacheDir, "reverb-backend-report.txt").delete()
                     active = client
                     reportStage = ::stage
                     val program = requireNotNull(b.getString("program"))
@@ -77,6 +78,7 @@ class ReverbWorker : Service() {
                     require(dir.path.startsWith(filesDir.resolve("models").canonicalPath + File.separator))
                     val voice = b.getString("voice")?.let { File(it).canonicalFile }
                     if (voice != null) require(voice.path.startsWith(noBackupFilesDir.resolve("reverb-voices").canonicalPath + File.separator))
+                    Log.i("CzytaczReverb", "Backend program=$program ET=" + pl.czytacz.BuildConfig.ET_VERSION + " SoC=" + (if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else android.os.Build.HARDWARE))
                     val e = ReverbCore(dir, program, voice) { reportStage?.invoke(it) }
                     core = e
                     e.init()
@@ -112,7 +114,9 @@ class ReverbWorker : Service() {
         } catch (t: Throwable) {
             Log.e("CzytaczReverb", "worker failed", t)
             val last = runCatching { File(cacheDir, "reverb-$client.stage").readText().take(500) }.getOrDefault("")
-            send(ERROR, "error", "$last: " + (t.message ?: t.javaClass.simpleName))
+            val error = "$last: " + (t.message ?: t.javaClass.simpleName)
+            BackendReport.capture(this, error, t)
+            send(ERROR, "error", error)
             if (msg.what == INIT) runCatching { closeCore() }
         }
     }

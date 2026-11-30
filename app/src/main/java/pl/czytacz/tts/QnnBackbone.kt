@@ -87,6 +87,7 @@ internal class QnnBackbone(private val module: Module, file: File) {
         ids.forEachIndexed { i,v -> prompt[i] = v.toInt() }
         val reference = IntArray(8*prefix)
         for (c in 0 until 8) for (i in 0 until references) reference[c*prefix+half+i] = ref[c*references+i].toInt()
+        android.util.Log.i("CzytaczReverb", "QNN prefill: INT32[$prefix], INT32[8,$prefix], INT32[2]; lengths=${ids.size},$references; bucket=${bucket.name}")
         val out = module.execute("prefill",ints(prompt,prefix.toLong()),ints(reference,8,prefix.toLong()),ints(intArrayOf(ids.size,references),2))
         require(out.size == 48) { "QNN: nieprawidłowy cache prefill" }
         // Copy FP16 cache out of native method-owned memory before later execute calls.

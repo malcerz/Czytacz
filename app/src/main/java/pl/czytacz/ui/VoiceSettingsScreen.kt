@@ -161,12 +161,12 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
                 TextButton(onClick = {
                     diagnosticScope.launch {
                         val report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            pl.czytacz.tts.NativeCrashReport.latest(app)
+                            pl.czytacz.tts.BackendReport.latest(app) + "\n\n" + pl.czytacz.tts.NativeCrashReport.latest(app)
                         }
                         (app.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
                             .setPrimaryClip(android.content.ClipData.newPlainText("Reverb crash", report))
                     }
-                }) { Text("Kopiuj raport awarii natywnej") }
+                }) { Text("Kopiuj raport backendu Reverb") }
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
 
