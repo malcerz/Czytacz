@@ -71,6 +71,7 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
     val importResult by app.models.importResult.collectAsState()
     val speech by app.speech.state.collectAsState()
     val voiceCreation by app.voices.status.collectAsState()
+    val benchmark by app.speech.bench.collectAsState()
 
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun download(v: ModelVariant) { app.models.download(v) }
@@ -118,11 +119,31 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
                 Slider(value = settings.pitch, onValueChange = { update(settings.copy(pitch = it)) }, valueRange = 0.5f..2f)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = !voiceCreation.busy, onClick = {
+                Button(enabled = !voiceCreation.busy && !benchmark.running, onClick = {
                     val book = Book("Próbka", "", listOf(Chapter("Próbka", SAMPLE, false)))
                     app.speech.start(book, BookPos(0, 0))
                 }) { Text(if (speech.loading) "Ładowanie…" else "Odsłuchaj próbkę") }
                 OutlinedButton(onClick = { app.speech.stop() }) { Text("Stop") }
+            }
+            if (settings.engine != EngineType.SYSTEM) {
+                Text("Benchmark energii · ta sama próbka, tempo 1,00×, bez odtwarzania", style = MaterialTheme.typography.bodySmall)
+                Text("Odłącz ładowarkę, zachowaj tę samą jasność ekranu. Rozgrzewka + pomiar syntezy.", style = MaterialTheme.typography.bodySmall)
+                if (benchmark.running) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("Test: " + benchmark.label)
+                    TextButton(onClick = { app.speech.cancelBenchmark() }) { Text("Anuluj test") }
+                } else {
+                    OutlinedButton(enabled = !voiceCreation.busy && progress == null && !speech.speaking && !speech.loading,
+                        onClick = { app.speech.startBenchmark() }) { Text("Benchmark modelu") }
+                }
+                benchmark.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                benchmark.results.forEach { result ->
+                    Text(result.report(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 6.dp))
+                }
+                if (benchmark.results.isNotEmpty()) TextButton(onClick = {
+                    (app.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("Benchmark TTS", benchmark.results.joinToString("\n\n") { it.report() }))
+                }) { Text("Kopiuj wyniki benchmarku") }
             }
             speech.error?.let {
                 Text(it, color = MaterialTheme.colorScheme.error)

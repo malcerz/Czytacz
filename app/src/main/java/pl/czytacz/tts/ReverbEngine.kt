@@ -83,7 +83,8 @@ class ReverbEngine(
                 val rate = input.readInt()
                 val count = input.readInt()
                 require(rate == SAMPLE_RATE && count in 1..(SAMPLE_RATE * 20)) { "Nieprawidłowy plik dźwięku Reverb" }
-                Synthesized(FloatArray(count) { input.readFloat() }, rate)
+                val samples = FloatArray(count) { input.readFloat() }
+                Synthesized(samples, rate, input.readLong())
             }
         } finally { path.delete() }
     }

@@ -84,12 +84,15 @@ class ReverbWorker : Service() {
                     require(name == "reverb-$client-$req.pcm")
                     val e = checkNotNull(core)
                     e.speed = b.getFloat("speed", 1f).coerceIn(0.5f, 2.5f)
+                    val cpuStart = android.os.Process.getElapsedCpuTime()
                     val audio = checkNotNull(e.synthesize(text) { false }) { "Brak dźwięku" }
+                    val cpuMs = android.os.Process.getElapsedCpuTime() - cpuStart
                     val path = File(cacheDir, name)
                     DataOutputStream(path.outputStream().buffered()).use { output ->
                         output.writeInt(audio.sampleRate)
                         output.writeInt(audio.samples.size)
                         audio.samples.forEach { output.writeFloat(it) }
+                        output.writeLong(cpuMs)
                     }
                     stage("Synteza zakończona")
                     send(OK)

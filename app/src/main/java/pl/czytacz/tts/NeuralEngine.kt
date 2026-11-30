@@ -12,7 +12,7 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /** Synthesised audio of one utterance. */
-class Synthesized(val samples: FloatArray, val sampleRate: Int)
+class Synthesized(val samples: FloatArray, val sampleRate: Int, val workerCpuMs: Long = 0L)
 
 /**
  * Base for on-device neural voices: a synthesis thread renders utterances ahead of playback, a
@@ -34,7 +34,8 @@ abstract class NeuralEngine : TtsEngine {
     @Volatile override var speed = 1f
     @Volatile override var pitch = 1f
 
-    private class Job(val generation: Int, val utt: Utterance, val listener: TtsListener)
+    private class Job(val generation: Int, val utt: Utterance, val listener: TtsListener, val bench: BenchmarkWork? = null)
+    private class BenchmarkWork(val context: android.content.Context, val result: kotlinx.coroutines.CompletableDeferred<BenchmarkResult>)
     private class Segment(
         val job: Job, val startFrame: Long, val endFrame: Long, val sampleRate: Int,
         val words: List<WordSpan>, val wordStartSec: DoubleArray,
@@ -58,7 +59,18 @@ abstract class NeuralEngine : TtsEngine {
         try {
         while (running) {
             val job = try { synthQueue.take() } catch (_: InterruptedException) { continue }
-            if (job.generation != generation.get()) continue
+            if (job.generation != generation.get()) { job.bench?.result?.cancel(); continue }
+            val bench = job.bench
+            if (bench != null) {
+                try {
+                    bench.result.complete(TtsBenchmark.run(bench.context, label, { !running || job.generation != generation.get() || !bench.result.isActive }) { text, cancelled ->
+                        val words = TextSplitter.words(text)
+                        val spoken = words.joinToString(" ") { spokenForm(text.substring(it.start, it.end)) }
+                        synthesize(spoken, cancelled)
+                    })
+                } catch (t: Throwable) { bench.result.completeExceptionally(t) }
+                continue
+            }
             try {
                 val words = TextSplitter.words(job.utt.text)
                 val spoken = words.joinToString(" ") { spokenForm(job.utt.text.substring(it.start, it.end)) }
@@ -227,8 +239,21 @@ abstract class NeuralEngine : TtsEngine {
         for (u in utterances) synthQueue.putLast(Job(g, u, listener))
     }
 
+    suspend fun benchmark(context: android.content.Context): BenchmarkResult {
+        val result = kotlinx.coroutines.CompletableDeferred<BenchmarkResult>()
+        val listener = object : TtsListener {
+            override fun onUtteranceStart(id: Int) {}
+            override fun onWord(id: Int, start: Int, end: Int) {}
+            override fun onUtteranceDone(id: Int) {}
+            override fun onError(message: String) {}
+        }
+        synthQueue.putLast(Job(generation.get(), Utterance(-1, ""), listener, BenchmarkWork(context, result)))
+        try { return result.await() } finally { result.cancel() }
+    }
+
     override fun stop() {
         generation.incrementAndGet()
+        synthQueue.forEach { it.bench?.result?.cancel() }
         synthQueue.clear()
         playQueue.clear()
         synchronized(audioLock) {

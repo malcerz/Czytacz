@@ -50,6 +50,10 @@ class SpeechController(private val context: Context, private val models: ModelMa
     private var chunks: List<Chunk> = emptyList()
     private var chapter = 0
     private var startJob: Job? = null
+    private var benchmarkJob: Job? = null
+    data class BenchState(val running: Boolean = false, val label: String = "", val results: List<BenchmarkResult> = emptyList(), val error: String? = null)
+    private val _bench = MutableStateFlow(BenchState())
+    val bench: StateFlow<BenchState> = _bench
     private val initialization = Mutex()
     private var nextId = 1
     private var session = 0L
@@ -139,6 +143,7 @@ class SpeechController(private val context: Context, private val models: ModelMa
     fun resumePosition(bookId: String): BookPos? = lastPos?.takeIf { lastBookId == bookId }
 
     fun start(b: Book, from: BookPos, bookId: String? = null) {
+        if (_bench.value.running) { _state.value = State(error = "Trwa benchmark TTS", bookId = bookId); return }
         if ((context as? pl.czytacz.CzytaczApp)?.voices?.status?.value?.busy == true) {
             _state.value = State(error = "Poczekaj na zakończenie tworzenia głosu", bookId = bookId)
             return
@@ -244,6 +249,37 @@ class SpeechController(private val context: Context, private val models: ModelMa
     }
 
     fun clearError() { _state.value = _state.value.copy(error = null) }
+
+    fun startBenchmark() {
+        if (_bench.value.running || _state.value.speaking || _state.value.loading) return
+        val s = TtsSettings.load(context)
+        if (s.engine == EngineType.SYSTEM) return
+        val previous = startJob
+        releaseEngine()
+        _bench.value = _bench.value.copy(running = true, label = s.engineKey(), error = null)
+        benchmarkJob = scope.launch {
+            var e: TtsEngine? = null
+            try {
+                previous?.join()
+                val engine = createEngine(s)
+                e = engine
+                initialization.withLock { withContext(NonCancellable) { engine.init() } }
+                ensureActive()
+                val neural = engine as NeuralEngine
+                neural.speed = 1f
+                val result = neural.benchmark(context)
+                val resultList = (_bench.value.results.filterNot { it.label == result.label } + result).takeLast(20)
+                _bench.value = _bench.value.copy(results = resultList)
+            } catch (t: CancellationException) { throw t }
+            catch (t: Throwable) { _bench.value = _bench.value.copy(error = t.message ?: t.javaClass.simpleName) }
+            finally {
+                e?.release()
+                _bench.value = _bench.value.copy(running = false)
+            }
+        }
+    }
+
+    fun cancelBenchmark() { benchmarkJob?.cancel() }
 
     /** Drops the loaded voice, e.g. after the model was deleted. */
     fun releaseEngine() {
