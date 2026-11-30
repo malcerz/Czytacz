@@ -62,7 +62,14 @@ class ReverbWorker : Service() {
                     if (program.startsWith("reverb_qnn")) {
                         require(pl.czytacz.BuildConfig.ET_QNN) { "Zainstaluj APK qnn-test" }
                         stage("Inicjalizacja QNN HTP")
-                        android.system.Os.setenv("ADSP_LIBRARY_PATH", applicationInfo.nativeLibraryDir + ";/vendor/lib/rfsa/adsp;/vendor/dsp;/system/lib/rfsa/adsp", true)
+                        val dsp = File(filesDir, "qnn-dsp").apply { mkdirs() }
+                        val skel = File(dsp, "libQnnHtpV73Skel.so")
+                        assets.open("qnn/libQnnHtpV73Skel.so").use { input ->
+                            val tmp = File(dsp, "skel.tmp")
+                            tmp.outputStream().use { output -> input.copyTo(output) }
+                            check(tmp.renameTo(skel)) { "Nie można zapisać biblioteki Hexagon" }
+                        }
+                        android.system.Os.setenv("ADSP_LIBRARY_PATH", dsp.absolutePath + ";" + applicationInfo.nativeLibraryDir + ";/vendor/lib/rfsa/adsp;/vendor/dsp;/system/lib/rfsa/adsp", true)
                     } else if (program.contains("vulkan")) {
                         require(!pl.czytacz.BuildConfig.ET_QNN) { "Ten APK ma backend QNN zamiast Vulkan" }
                     }

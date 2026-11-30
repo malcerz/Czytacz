@@ -13,6 +13,25 @@ plugins {
 val etVersion = providers.gradleProperty("etVersion").orElse("1.5.1").get()
 val etQnn = providers.gradleProperty("etQnn").orElse("false").get().toBoolean()
 val etAar = providers.gradleProperty("etAar").orNull
+val qnnVersion = providers.gradleProperty("qnnVersion").orElse("2.47.0").get()
+val qnnDspArchive = configurations.create("qnnDspArchive") { isTransitive = false; isCanBeConsumed = false }
+val qnnAssets = layout.buildDirectory.dir("generated/qnnAssets")
+val prepareQnnAssets = tasks.register("prepareQnnAssets") {
+    outputs.dir(qnnAssets)
+    if (etQnn) inputs.files(qnnDspArchive)
+    doLast {
+        val root = qnnAssets.get().asFile
+        root.deleteRecursively()
+        val dir = File(root, "qnn").apply { mkdirs() }
+        if (etQnn) {
+            java.util.zip.ZipFile(qnnDspArchive.singleFile).use { zip ->
+                val entries = zip.entries().asSequence().filter { !it.isDirectory && it.name.substringAfterLast('/').matches(Regex("libQnnHtpV73Skel\\.so")) }.toList()
+                check(entries.size == 1) { "Expected exactly one Hexagon V73 skeleton in QNN runtime" }
+                zip.getInputStream(entries.single()).use { input -> File(dir, "libQnnHtpV73Skel.so").outputStream().use { input.copyTo(it) } }
+            }
+        }
+    }
+}
 val sherpaVersion = "1.13.7"
 val sherpaAar = file("libs/sherpa-onnx-$sherpaVersion.aar")
 if (!sherpaAar.exists()) {
@@ -87,11 +106,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true; buildConfig = true }
+    if (etQnn) sourceSets["main"].assets.srcDir(qnnAssets)
     packaging {
         jniLibs {
             useLegacyPackaging = true
             // sherpa-onnx and ExecuTorch both bring libc++_shared
             pickFirsts += listOf("**/libc++_shared.so", "**/libfbjni.so")
+            if (etQnn) excludes += listOf("**/*Skel.so", "**/libQnnDsp*.so", "**/libQnnGpu.so")
         }
     }
 }
@@ -100,13 +121,20 @@ kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }
 
+if (etQnn) tasks.configureEach {
+    if (name.startsWith("merge") && name.endsWith("Assets")) dependsOn(prepareQnnAssets)
+}
+
 dependencies {
     implementation(files(sherpaSharedAar))
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
     if (etAar != null) implementation(files(etAar))
     else if (etQnn) implementation("org.pytorch:executorch-android-qnn:$etVersion")
     else implementation("org.pytorch:executorch-android-vulkan:$etVersion")
-    if (etQnn) implementation("com.qualcomm.qti:qnn-runtime:" + if (etVersion == "1.5.1") "2.37.0" else "2.51.0")
+    if (etQnn) {
+        implementation("com.qualcomm.qti:qnn-runtime:$qnnVersion")
+        add(qnnDspArchive.name, "com.qualcomm.qti:qnn-runtime:$qnnVersion@aar")
+    }
     implementation("com.facebook.fbjni:fbjni:0.7.0")
     implementation("com.facebook.soloader:nativeloader:0.10.5")
     implementation("org.apache.commons:commons-compress:1.28.0")
