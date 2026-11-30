@@ -102,6 +102,33 @@ jobs:
           path: dist/Czytacz-debug-*.apk
           archive: false
           if-no-files-found: error
+      # Keep the known-working XNNPACK runtime in normal APKs.
+      # Test a newer Vulkan shader compiler workaround without replacing them.
+      - name: Build experimental Vulkan APK (ExecuTorch 1.6.0)
+        id: vk_test
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew -PetVersion=1.6.0 testDebugUnitTest assembleRelease
+          APK=app/build/outputs/apk/release/app-release.apk
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          REPORT="$("$APKSIGNER" verify --print-certs "$APK")"
+          if [ -n "${KEYSTORE_FILE:-}" ]; then
+            EXPECTED="$(keytool -exportcert -keystore "$KEYSTORE_FILE" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d ' ' -f1)"
+            ACTUAL="$(printf '%s\n' "$REPORT" | sed -n -E 's/^(Signer #1|V[123] Signer:) certificate SHA-256 digest: //p' | sort -u)"
+            test -n "$ACTUAL"
+            test "$EXPECTED" = "$ACTUAL"
+          fi
+          SHA="$(git rev-parse --short HEAD)"
+          cp "$APK" "dist/Czytacz-vulkan-test-$GITHUB_RUN_NUMBER-$SHA.apk"
+      - name: Upload experimental Vulkan APK (no ZIP)
+        if: steps.vk_test.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/Czytacz-vulkan-test-*.apk
+          archive: false
+          if-no-files-found: error
       - name: Remove keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.p12"

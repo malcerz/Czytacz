@@ -88,7 +88,7 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
         })
     }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
-            Text("Czytacz ${pl.czytacz.BuildConfig.VERSION_NAME} · ${pl.czytacz.BuildConfig.BUILD_COMMIT}", style = MaterialTheme.typography.labelSmall)
+            Text("Czytacz ${pl.czytacz.BuildConfig.VERSION_NAME} · ${pl.czytacz.BuildConfig.BUILD_COMMIT} · ET ${pl.czytacz.BuildConfig.ET_VERSION}", style = MaterialTheme.typography.labelSmall)
             Text("Modele: Pobrane/Czytacz/Modele", style = MaterialTheme.typography.titleSmall)
             Text("Wybierz silnik i użyj przycisku Wskaż pliki przy konkretnym modelu. Pliki nie muszą mieć oryginalnych nazw.", style = MaterialTheme.typography.bodySmall)
             if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
