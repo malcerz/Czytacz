@@ -23,6 +23,8 @@ import java.io.FileInputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.zip.ZipInputStream
+import java.io.InputStream
 import kotlin.coroutines.coroutineContext
 
 /** Process-scoped downloads. A model becomes visible only after a complete installation. */
@@ -37,7 +39,14 @@ class ModelManager(private val context: Context) {
     val error: StateFlow<String?> = _error
     private val root get() = File(context.filesDir, "models").apply { mkdirs() }
     fun dir(v: ModelVariant) = File(root, v.id)
-    fun isInstalled(v: ModelVariant) = File(dir(v), ".complete").exists()
+    fun isInstalled(v: ModelVariant): Boolean {
+        val d = dir(v)
+        if (!File(d, ".complete").isFile) return false
+        if (v.files.none { it.extract }) return v.files.all { f ->
+            File(d, f.name).let { it.isFile && it.length() > 0 }
+        }
+        return d.listFiles()?.any { it.isDirectory } == true
+    }
     fun clearError() { _error.value = null }
     private val _importResult = MutableStateFlow<String?>(null)
     val importResult: StateFlow<String?> = _importResult
@@ -132,6 +141,8 @@ class ModelManager(private val context: Context) {
         }
     }
 
+    private data class ImportSource(val uri: Uri, val zip: Boolean = false)
+
     /** SAF tree permission allows scanning the public folder without broad storage access. */
     @Synchronized fun importFolder(tree: Uri) {
         if (_progress.value != null) return
@@ -141,14 +152,22 @@ class ModelManager(private val context: Context) {
             val docs = ArrayList<Pair<String, Uri>>()
             val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
-            context.contentResolver.query(children, columns, null, null, null)?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    coroutineContext.ensureActive()
-                    if (cursor.getString(2) != DocumentsContract.Document.MIME_TYPE_DIR) {
-                        docs += cursor.getString(1) to DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0))
+            suspend fun scan(parent: Uri, depth: Int) {
+                val subfolders = ArrayList<String>()
+                context.contentResolver.query(parent, columns, null, null, null)?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        coroutineContext.ensureActive()
+                        check(docs.size < 2000) { "Za dużo plików – wybierz folder Modele" }
+                        if (cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (depth < 2) subfolders += cursor.getString(0)
+                        } else {
+                            docs += cursor.getString(1) to DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0))
+                        }
                     }
-                }
-            } ?: error("Nie można odczytać wybranego katalogu")
+                } ?: error("Nie można odczytać wybranego katalogu")
+                for (id in subfolders.take(100)) scan(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id), depth + 1)
+            }
+            scan(children, 0)
             docs
         }
     }
@@ -171,11 +190,38 @@ class ModelManager(private val context: Context) {
                 val variants = ModelCatalog.all + ModelCatalog.reverbEncoder
                 val rawNames = variants.flatMap { it.files }.map { it.name }.toSet()
                 val backupNames = variants.map { it.id + ".zip" }.toSet()
-                val raw = linkedMapOf<String, Uri>()
+                val raw = linkedMapOf<String, ImportSource>()
                 for ((name, uri) in docs) {
-                    if (name in rawNames) raw.putIfAbsent(name, uri)
+                    val canonical = rawNames.firstOrNull { it.equals(name, ignoreCase = true) }
+                    if (canonical != null) raw.putIfAbsent(canonical, ImportSource(uri))
                 }
-                // Restore full Czytacz archives first; ignore arbitrary per-file ZIP duplicates.
+                // Total Commander creates e.g. reverb_xnnpack_8da8w.zip from .pte
+                // and xxx.tar.zip from .tar.bz2. Read the actual entry, never assume its content.
+                for ((name, uri) in docs.filter { it.first.endsWith(".zip", true) && it.first !in backupNames }) {
+                    val candidates = rawNames.filter { key ->
+                        key !in raw && (name.equals(key + ".zip", true) ||
+                            name.equals(key.substringBeforeLast('.') + ".zip", true))
+                    }
+                    if (candidates.isEmpty()) continue
+                    try {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            ZipInputStream(input.buffered()).use { zip ->
+                                var entries = 0
+                                while (true) {
+                                    val entry = zip.nextEntry ?: break
+                                    if (++entries > 100) break
+                                    val key = candidates.firstOrNull { it.equals(entry.name.substringAfterLast('/'), true) }
+                                    if (!entry.isDirectory && key != null) {
+                                        raw.putIfAbsent(key, ImportSource(uri, true))
+                                        break
+                                    }
+                                    zip.closeEntry()
+                                }
+                            }
+                        }
+                    } catch (e: Exception) { errors += "$name: " + (e.message ?: "Nie można odczytać ZIP") }
+                }
+                // Restore full Czytacz archives first; prefer the uncompressed original when present.
                 for ((name, uri) in docs.filter { it.first in backupNames }) {
                     try {
                         _progress.value = Progress("import", 0, 0, "Import: $name")
@@ -195,12 +241,20 @@ class ModelManager(private val context: Context) {
                 }
                 val installed = variants.filter { isInstalled(it) }
                 val added = installed.filter { it.id !in before }
-                val recognized = docs.count { it.first in rawNames || it.first in backupNames }
+                val recognized = raw.size + docs.count { it.first in backupNames }
+                val report = ModelCatalog.reverb.joinToString("\n") { v ->
+                    if (isInstalled(v)) v.title + ": zainstalowany"
+                    else {
+                        val missing = v.files.filter { it.name !in raw }
+                        v.title + ": " + if (missing.isEmpty()) "import nieudany" else "brak " + missing.joinToString { it.name }
+                    }
+                }
+                val summary = "Znaleziono plików: " + docs.size + "\nRozpoznano: " + recognized + "\n\n" + report
                 if (recognized == 0) errors += "Nie znaleziono oryginalnych plików modeli ani kopii Czytacza w wybranym miejscu."
                 else if (added.isEmpty() && selected.none { isInstalled(it) } && docs.none { (name, _) -> name in backupNames && installed.any { it.id + ".zip" == name } } && errors.isEmpty())
                     errors += "Nie znaleziono pełnego modelu. Dla Reverb potrzebne są PTE modelu, PTE dekodera, tokenizer.json i profil głosu."
-                if (added.isNotEmpty()) _importResult.value = "Zainstalowano " + added.size + " modeli:\n" + added.joinToString("\n") { it.title }
-                else if (errors.isEmpty()) _importResult.value = "Wybrane modele są już zainstalowane."
+                _importResult.value = "Zainstalowano nowych modeli: " + added.size + "\n" +
+                    added.joinToString("\n") { it.title } + "\n\n" + summary
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { errors += (e.message ?: "Błąd importu") }
             finally {
@@ -217,7 +271,26 @@ class ModelManager(private val context: Context) {
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
             ?: error("Nie można odczytać nazwy pliku")
 
-    private suspend fun importRaw(v: ModelVariant, raw: Map<String, Uri>) {
+    private fun openModel(source: ImportSource, name: String): InputStream {
+        val input = context.contentResolver.openInputStream(source.uri) ?: error("Nie można otworzyć $name")
+        if (!source.zip) return input
+        val zip = ZipInputStream(input.buffered())
+        try {
+            var entries = 0
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                require(++entries <= 100) { "Za dużo plików w ZIP" }
+                if (!entry.isDirectory && entry.name.substringAfterLast('/').equals(name, true)) return zip
+                zip.closeEntry()
+            }
+            error("Brak $name w ZIP")
+        } catch (t: Throwable) {
+            zip.close()
+            throw t
+        }
+    }
+
+    private suspend fun importRaw(v: ModelVariant, raw: Map<String, ImportSource>) {
         if (isInstalled(v)) return
         val missing = v.files.filter { it.name !in raw }
         require(missing.isEmpty()) { "Wybierz wszystkie wymagane pliki: " + missing.joinToString { it.name } }
@@ -228,10 +301,10 @@ class ModelManager(private val context: Context) {
             var done = 0L
             for (file in v.files) {
                 val target = safeModelFile(staging, file.name)
-                val uri = raw.getValue(file.name)
-                val expectedLength = context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                val source = raw.getValue(file.name)
+                val expectedLength = if (source.zip) null else context.contentResolver.query(source.uri, arrayOf(OpenableColumns.SIZE), null, null, null)
                     ?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
-                val input = context.contentResolver.openInputStream(uri) ?: error("Nie można otworzyć " + file.name)
+                val input = openModel(source, file.name)
                 var n = 0L
                 input.use { stream ->
                     target.outputStream().buffered().use { out ->

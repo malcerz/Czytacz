@@ -98,8 +98,10 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text("Czytacz ${pl.czytacz.BuildConfig.VERSION_NAME} · ${pl.czytacz.BuildConfig.BUILD_COMMIT}", style = MaterialTheme.typography.labelSmall)
             Text("Modele: Pobrane/Czytacz/Modele", style = MaterialTheme.typography.titleSmall)
-            Text("Wskaż folder Modele, aby wykryć wszystkie oryginalne pliki i kopie Czytacza. Zbędne ZIP-y pojedynczych plików są pomijane.", style = MaterialTheme.typography.bodySmall)
-            Button(modifier = Modifier.fillMaxWidth(), enabled = progress == null && !voiceCreation.busy, onClick = { importFolder.launch(null) }) { Text("Wybierz folder modeli") }
+            Text("Wskaż folder Modele, aby wykryć wszystkie oryginalne pliki i kopie Czytacza. Oryginalne pliki i pojedyncze ZIP-y są obsługiwane; po imporcie zobaczysz raport dla Reverb INT4 i INT8.", style = MaterialTheme.typography.bodySmall)
+            Button(modifier = Modifier.fillMaxWidth(), enabled = progress == null && !voiceCreation.busy, onClick = {
+                importFolder.launch(android.net.Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2FCzytacz%2FModele"))
+            }) { Text("Wybierz folder modeli") }
             if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 TextButton(onClick = { notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) { Text("Zezwól na powiadomienia o pobieraniu") }
             }
@@ -187,7 +189,7 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
         }
     }
     importResult?.let { result ->
-        if (error == null) AlertDialog(onDismissRequest = { app.models.clearImportResult() }, confirmButton = { TextButton(onClick = { app.models.clearImportResult() }) { Text("OK") } }, title = { Text("Import modeli") }, text = { Text(result) })
+        if (error == null) AlertDialog(onDismissRequest = { app.models.clearImportResult() }, confirmButton = { TextButton(onClick = { app.models.clearImportResult() }) { Text("OK") } }, title = { Text("Import modeli") }, text = { Text(result, modifier = Modifier.verticalScroll(rememberScrollState())) })
     }
     error?.let { e ->
         AlertDialog(onDismissRequest = { app.models.clearError() }, confirmButton = { TextButton(onClick = { app.models.clearError() }) { Text("OK") } }, text = { Text(e) })
