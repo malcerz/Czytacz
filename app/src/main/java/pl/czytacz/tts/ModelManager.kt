@@ -2,6 +2,9 @@ package pl.czytacz.tts
 
 import android.content.Context
 import android.net.Uri
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,12 +53,22 @@ class ModelManager(private val context: Context) {
         _revision.value++
     }
 
-    @Synchronized
     fun download(v: ModelVariant) {
         if (_progress.value != null || isInstalled(v)) return
+        try {
+            ContextCompat.startForegroundService(context, Intent(context, ModelDownloadService::class.java)
+                .setAction(ModelDownloadService.START).putExtra(ModelDownloadService.MODEL_ID, v.id))
+        } catch (e: Exception) {
+            _error.value = "Nie można uruchomić pobierania w tle: ${e.message}"
+        }
+    }
+
+    /** Called only after the foreground service has posted its notification. */
+    @Synchronized internal fun downloadInService(v: ModelVariant): Job? {
+        if (_progress.value != null || isInstalled(v)) return null
         _error.value = null
         _progress.value = Progress(v.id, 0, v.sizeBytes, "Przygotowanie")
-        scope.launch {
+        return scope.launch {
             val staging = File(root, v.id + ".partial")
             val dest = dir(v)
             try {
@@ -78,10 +91,11 @@ class ModelManager(private val context: Context) {
                 check(!dest.exists() || dest.deleteRecursively()) { "Nie można zastąpić niepełnego modelu" }
                 check(staging.renameTo(dest)) { "Nie można zatwierdzić modelu" }
                 _progress.value = Progress(v.id, v.sizeBytes, v.sizeBytes, "Zapisywanie kopii w Pobrane/Czytacz/Modele")
-                try { ModelArchives.savePublic(context, v, dest) } catch (e: Exception) {
+                try { ModelArchives.savePublic(context, v, dest) } catch (e: CancellationException) { throw e } catch (e: Exception) {
                     _error.value = "Model zainstalowany, ale kopia publiczna nie została zapisana: ${e.message}"
                 }
             } catch (t: CancellationException) {
+                _error.value = "Pobieranie przerwane"
                 throw t
             } catch (t: Exception) {
                 _error.value = "Nie udało się pobrać: ${t.message}"

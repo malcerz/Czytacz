@@ -71,6 +71,7 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
     val speech by app.speech.state.collectAsState()
     val voiceCreation by app.voices.status.collectAsState()
 
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun download(v: ModelVariant) { app.models.download(v) }
     val importModels = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
@@ -88,12 +89,15 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
             Text("Czytacz ${pl.czytacz.BuildConfig.VERSION_NAME} · ${pl.czytacz.BuildConfig.BUILD_COMMIT}", style = MaterialTheme.typography.labelSmall)
             Text("Modele: Pobrane/Czytacz/Modele", style = MaterialTheme.typography.titleSmall)
             Text("Kopie zostają po odinstalowaniu. Wybierz zapisane pliki ZIP po ponownej instalacji.", style = MaterialTheme.typography.bodySmall)
+            if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                TextButton(onClick = { notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) { Text("Zezwól na powiadomienia o pobieraniu") }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = progress == null && !voiceCreation.busy, onClick = { importModels.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")) }) { Text("Importuj modele") }
                 OutlinedButton(enabled = progress == null && !voiceCreation.busy, onClick = { app.models.backupInstalled() }) { Text("Zapisz kopie") }
             }
-            progress?.takeIf { it.id == "backup" || it.id == "import" }?.let {
-                LinearProgressIndicator(progress = { (it.bytes.toFloat()/it.total).coerceIn(0f,1f) }, modifier = Modifier.fillMaxWidth())
+            progress?.let {
+                LinearProgressIndicator(progress = { if (it.total > 0) (it.bytes.toFloat()/it.total).coerceIn(0f,1f) else 0f }, modifier = Modifier.fillMaxWidth())
                 Text(it.stage)
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
