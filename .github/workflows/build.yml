@@ -1,0 +1,178 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Sekrety KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+      # (te same co w AndroidBrama). Bez nich APK dostaje klucz debug runnera.
+      - name: Prepare signing key
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SIGN_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SIGN_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SIGN_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ] && [ -z "$SIGN_STORE_PASSWORD" ] && [ -z "$SIGN_KEY_ALIAS" ] && [ -z "$SIGN_KEY_PASSWORD" ]; then
+            if [ "$GITHUB_REF" = "refs/heads/main" ] || [ "$GITHUB_HEAD_REF" = "feature/czytnik-tts" ]; then
+              echo "::error::Release requires the permanent signing key. Check repository Actions secrets."
+              exit 1
+            fi
+            echo "::notice::Development build uses the runner's debug key."
+            exit 0
+          fi
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$SIGN_STORE_PASSWORD" ] || [ -z "$SIGN_KEY_ALIAS" ] || [ -z "$SIGN_KEY_PASSWORD" ]; then
+            echo "::error::Signing secret set incomplete. Expected KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.p12"
+          if ! keytool -list -keystore "$RUNNER_TEMP/release.p12" -storepass:env SIGN_STORE_PASSWORD -alias "$SIGN_KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::error::Cannot open keystore or signing alias."
+            exit 1
+          fi
+          {
+            printf 'KEYSTORE_FILE=%s\n' "$RUNNER_TEMP/release.p12"
+            printf 'KEYSTORE_PASSWORD=%s\n' "$SIGN_STORE_PASSWORD"
+            printf 'KEY_ALIAS=%s\n' "$SIGN_KEY_ALIAS"
+            printf 'KEY_PASSWORD=%s\n' "$SIGN_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+          echo "::notice::Signing keystore validated; no key contents are logged."
+
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest
+      - name: Build APKs
+        run: ./gradlew assembleDebug assembleRelease
+
+      - name: Verify signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          for APK in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
+            REPORT="$("$APKSIGNER" verify --print-certs "$APK")"
+            printf '%s\n' "$REPORT" | grep "certificate SHA-256 digest"
+            if [ -n "${KEYSTORE_FILE:-}" ]; then
+              EXPECTED="$(keytool -exportcert -keystore "$KEYSTORE_FILE" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d ' ' -f1)"
+              ACTUAL="$(printf '%s\n' "$REPORT" | sed -n -E 's/^(Signer #1|V[123] Signer:) certificate SHA-256 digest: //p' | sort -u)"
+              test -n "$ACTUAL"
+              test "$EXPECTED" = "$ACTUAL"
+            fi
+          done
+          if [ -n "${KEYSTORE_FILE:-}" ]; then
+            echo "::notice::APKs signed with the shared developer keystore."
+          else
+            echo "::warning::APKs use a generated debug key (not stable across runs)."
+          fi
+
+      - name: Name APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          SHA="$(git rev-parse --short HEAD)"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/Czytacz-debug-${GITHUB_RUN_NUMBER}-$SHA.apk"
+          SUFFIX=""
+          if [ -z "${KEYSTORE_FILE:-}" ]; then SUFFIX="-testkey"; fi
+          cp app/build/outputs/apk/release/app-release.apk "dist/Czytacz-release-${GITHUB_RUN_NUMBER}-$SHA$SUFFIX.apk"
+      - name: Upload Release APK (no ZIP)
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/Czytacz-release-*.apk
+          archive: false
+          if-no-files-found: error
+      - name: Upload Debug APK (no ZIP)
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/Czytacz-debug-*.apk
+          archive: false
+          if-no-files-found: error
+      # Keep the known-working XNNPACK runtime in normal APKs.
+      # Test a newer Vulkan shader compiler workaround without replacing them.
+      - name: Build experimental Vulkan APK (ExecuTorch 1.6.0)
+        id: vk_test
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Maven does not yet publish this release. Use the official AAR if present.
+          mkdir -p "$RUNNER_TEMP/et-vulkan"
+          cd "$RUNNER_TEMP/et-vulkan"
+          BASE=https://ossci-android.s3.amazonaws.com/executorch/release/1.6.0-vulkan
+          curl --fail --location --retry 2 --max-time 300 "$BASE/executorch.aar" -o executorch.aar
+          curl --fail --location --retry 2 --max-time 30 "$BASE/executorch.aar.sha256sums" -o executorch.aar.sha256sums
+          sha256sum -c executorch.aar.sha256sums
+          cd "$GITHUB_WORKSPACE"
+          ./gradlew -PetVersion=1.6.0 -PetAar="$RUNNER_TEMP/et-vulkan/executorch.aar" testDebugUnitTest assembleRelease
+          APK=app/build/outputs/apk/release/app-release.apk
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          REPORT="$("$APKSIGNER" verify --print-certs "$APK")"
+          if [ -n "${KEYSTORE_FILE:-}" ]; then
+            EXPECTED="$(keytool -exportcert -keystore "$KEYSTORE_FILE" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d ' ' -f1)"
+            ACTUAL="$(printf '%s\n' "$REPORT" | sed -n -E 's/^(Signer #1|V[123] Signer:) certificate SHA-256 digest: //p' | sort -u)"
+            test -n "$ACTUAL"
+            test "$EXPECTED" = "$ACTUAL"
+          fi
+          SHA="$(git rev-parse --short HEAD)"
+          cp "$APK" "dist/Czytacz-vulkan-test-$GITHUB_RUN_NUMBER-$SHA.apk"
+      - name: Upload experimental Vulkan APK (no ZIP)
+        if: steps.vk_test.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/Czytacz-vulkan-test-*.apk
+          archive: false
+          if-no-files-found: error
+      - name: Build experimental QNN APK (ExecuTorch 1.5.1 / QNN 2.47)
+        id: qnn_test
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew -PetVersion=1.5.1 -PetQnn=true testDebugUnitTest assembleRelease
+          # Refuse to publish an APK that does not contain the Qualcomm HTP runtime.
+          unzip -Z1 app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/qnn-apk-libs.txt"
+          grep -Fx 'lib/arm64-v8a/libQnnHtp.so' "$RUNNER_TEMP/qnn-apk-libs.txt"
+          grep -Fx 'lib/arm64-v8a/libQnnHtpV73Stub.so' "$RUNNER_TEMP/qnn-apk-libs.txt"
+          grep -Fx 'assets/qnn/libQnnHtpV73Skel.so' "$RUNNER_TEMP/qnn-apk-libs.txt"
+          python3 tools/verify_qnn_apk.py app/build/outputs/apk/release/app-release.apk
+          unzip -tq app/build/outputs/apk/release/app-release.apk
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+          "$BUILD_TOOLS/aapt" dump badging app/build/outputs/apk/release/app-release.apk | tee "$RUNNER_TEMP/qnn-badging.txt"
+          grep -F "package: name='pl.czytacz.qnn'" "$RUNNER_TEMP/qnn-badging.txt"
+          "$BUILD_TOOLS/zipalign" -c -P 16 4 app/build/outputs/apk/release/app-release.apk
+          APK=app/build/outputs/apk/release/app-release.apk
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          REPORT="$("$APKSIGNER" verify --print-certs "$APK")"
+          if [ -n "${KEYSTORE_FILE:-}" ]; then
+            EXPECTED="$(keytool -exportcert -keystore "$KEYSTORE_FILE" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d ' ' -f1)"
+            ACTUAL="$(printf '%s\n' "$REPORT" | sed -n -E 's/^(Signer #1|V[123] Signer:) certificate SHA-256 digest: //p' | sort -u)"
+            test -n "$ACTUAL"
+            test "$EXPECTED" = "$ACTUAL"
+          fi
+          SHA="$(git rev-parse --short HEAD)"
+          cp "$APK" "dist/Czytacz-qnn-test-$GITHUB_RUN_NUMBER-$SHA.apk"
+      - name: Upload experimental QNN APK (no ZIP)
+        if: steps.qnn_test.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/Czytacz-qnn-test-*.apk
+          archive: false
+          if-no-files-found: error
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"

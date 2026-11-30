@@ -1,0 +1,19 @@
+Czytacz
+
+Reverb TTS (Software Mansion): code Apache-2.0, weights CC BY-NC 4.0. Downloaded by the app from
+https://huggingface.co/software-mansion/Reverb-TTS on the user's request; not redistributed here.
+
+Built with Higgs Materials licensed from Boson AI USA, Inc., Copyright Boson AI USA, Inc., All Rights Reserved
+and Meta Llama 3 licensed under the Meta Llama 3 Community License, Copyright Meta Platforms, Inc., All Rights
+Reserved.
+Meta Llama 3 is licensed under the Meta Llama 3 Community License, Copyright © Meta Platforms, Inc. All Rights Reserved.
+Boson Higgs Audio 2 is licensed under the Boson Community License, Copyright © Boson AI USA, Inc. All Rights Reserved.
+The file higgs_audio_2_decoder_xnnpack_fp32.pte (branch "models") is the decoder part of
+bosonai/higgs-audio-v2-tokenizer converted to ExecuTorch by tools/export_reverb_decoder.py.
+License texts: licenses/HIGGS_AUDIO_2_LICENSE.txt, licenses/META_LLAMA_3_LICENSE.txt.
+
+Piper voices (rhasspy/piper-voices, WitoldG/polish_piper_models): MIT.
+Supertonic 3 (Supertone Inc.): model weights under OpenRAIL-M.
+sherpa-onnx (k2-fsa): Apache-2.0. ExecuTorch (Meta): BSD-3-Clause.
+
+Czytacz imitates the behaviour of the AlReader e-book reader; it contains no AlReader code or resources.
