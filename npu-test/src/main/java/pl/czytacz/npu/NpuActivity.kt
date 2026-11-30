@@ -214,12 +214,23 @@ class NpuActivity : ComponentActivity() {
             } catch (t: Throwable) {
                 android.util.Log.e("ReverbNpu", "failed", t)
                 log("BŁĄD: ${t.javaClass.simpleName}: ${t.message}")
+                nativeLog().forEach { log(it) }
                 runCatching { stageFile.writeText(DONE) }
             } finally {
                 runOnUiThread { busy = false }
             }
         }
     }
+
+    /** QNN reports the real reason (error code, VTCM, SoC) only to logcat; an app may read its own process log. */
+    private fun nativeLog(): List<String> = runCatching {
+        val p = ProcessBuilder("logcat", "-d", "-v", "tag", "--pid=${android.os.Process.myPid()}", "-t", "2000")
+            .redirectErrorStream(true).start()
+        val lines = p.inputStream.bufferedReader().readLines()
+        p.waitFor()
+        val keep = Regex("qnn|htp|dsp|rpc|vtcm|context|executorch|soc|arch", RegexOption.IGNORE_CASE)
+        listOf("--- logcat (QNN) ---") + lines.filter { keep.containsMatchIn(it) && !it.contains("ReverbNpu") }.takeLast(60)
+    }.getOrElse { listOf("logcat niedostępny: ${it.message}") }
 
     private fun play(samples: FloatArray) {
         val track = AudioTrack.Builder()
