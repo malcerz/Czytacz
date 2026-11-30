@@ -123,7 +123,7 @@ kotlin {
 }
 
 if (etQnn) tasks.configureEach {
-    if (name.startsWith("merge") && name.endsWith("Assets")) dependsOn(prepareQnnAssets)
+    if ((name.startsWith("merge") && name.endsWith("Assets")) || name.contains("Lint", ignoreCase = true)) dependsOn(prepareQnnAssets)
 }
 
 dependencies {

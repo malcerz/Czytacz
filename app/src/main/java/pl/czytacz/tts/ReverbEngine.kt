@@ -95,9 +95,12 @@ class ReverbEngine(
             val am = context.getSystemService(android.app.ActivityManager::class.java)
             am.getHistoricalProcessExitReasons(context.packageName, 0, 10)
                 .firstOrNull { it.processName == context.packageName + ":reverb" && it.timestamp >= startedAt }
-                ?.let { " Kod zakończenia: " + it.reason + ", status: " + it.status + "." }.orEmpty()
+                ?.let { info ->
+                    val report = NativeCrashReport.describe(info)
+                    " Kod zakończenia: " + info.reason + ", status: " + info.status + ".\n" + report
+                }.orEmpty()
         }.getOrDefault("") else ""
-        return "Reverb ($programFile): proces nie odpowiada lub zakończył pracę. Etap: $detail.$exit " +
+        return "Reverb ($programFile) · ET " + pl.czytacz.BuildConfig.ET_VERSION + ": proces nie odpowiada lub zakończył pracę. Etap: $detail.$exit " +
             "Jeśli to Vulkan INT4, sprawdź INT8 XNNPACK (CPU)."
     }
 

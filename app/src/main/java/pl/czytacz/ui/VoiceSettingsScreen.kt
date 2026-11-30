@@ -156,6 +156,18 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
                     }
                 }
             }
+            if (settings.engine == EngineType.REVERB) {
+                val diagnosticScope = rememberCoroutineScope()
+                TextButton(onClick = {
+                    diagnosticScope.launch {
+                        val report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            pl.czytacz.tts.NativeCrashReport.latest(app)
+                        }
+                        (app.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                            .setPrimaryClip(android.content.ClipData.newPlainText("Reverb crash", report))
+                    }
+                }) { Text("Kopiuj raport awarii natywnej") }
+            }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
 
             when (settings.engine) {
