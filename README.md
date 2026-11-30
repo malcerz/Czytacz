@@ -56,3 +56,6 @@ i `licenses/`.
 
 ## Własne głosy Reverb (eksperymentalne)
 Głosy i czytanie → Reverb → Własny głos z WAV. Opcjonalny enkoder Higgs Audio 2 ONNX (~654 MB) pobiera się raz i sprawdza jego SHA-256. Próbka PCM WAV 3–20 s (najlepiej 5–10 s) i dokładny transkrypt są przetwarzane lokalnie; nagranie nie jest przesyłane. Profil (kody i tekst) jest zapisywany w pamięci prywatnej bez kopii zapasowej, można go użyć w obu wariantach Reverb. Enkoder można usunąć po utworzeniu profilu. Eksport ONNX: https://huggingface.co/melser/Higgs-Audio-2-Tokenizer-onnx (przypięta rewizja). Wymaga testu na fizycznym Androidzie. Supertonic/Piper nie oferują w tej aplikacji klonowania WAV. Używaj głosów, do których masz zgodę.
+
+## Kopie modeli i APK
+Android 10+: po pobraniu modelu aplikacja zapisuje jego kopię w publicznym Download/Czytacz/Modele. Zapisz kopie eksportuje też wcześniej pobrane modele. Po reinstalacji wybierz Importuj modele i wskaż kopie ZIP; nie trzeba ponownie pobierać modeli. Silniki natywne nadal korzystają z prywatnej rozpakowanej kopii roboczej. Usunięcie modelu w aplikacji nie usuwa publicznej kopii. Actions udostępnia osobne pliki APK bez ZIP i oznacza release-testkey, gdy brakuje stałego klucza. Numer wersji zawiera numer przebiegu Actions.

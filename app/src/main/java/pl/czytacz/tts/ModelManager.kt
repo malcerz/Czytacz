@@ -1,6 +1,7 @@
 package pl.czytacz.tts
 
 import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +77,10 @@ class ModelManager(private val context: Context) {
                 File(staging, ".complete").writeText("ok")
                 check(!dest.exists() || dest.deleteRecursively()) { "Nie można zastąpić niepełnego modelu" }
                 check(staging.renameTo(dest)) { "Nie można zatwierdzić modelu" }
+                _progress.value = Progress(v.id, v.sizeBytes, v.sizeBytes, "Zapisywanie kopii w Pobrane/Czytacz/Modele")
+                try { ModelArchives.savePublic(context, v, dest) } catch (e: Exception) {
+                    _error.value = "Model zainstalowany, ale kopia publiczna nie została zapisana: ${e.message}"
+                }
             } catch (t: CancellationException) {
                 throw t
             } catch (t: Exception) {
@@ -86,6 +91,41 @@ class ModelManager(private val context: Context) {
                     _revision.value++
                     _progress.value = null
                 }
+            }
+        }
+    }
+
+    @Synchronized fun backupInstalled() {
+        if (_progress.value != null) return
+        val variants = (ModelCatalog.all + ModelCatalog.reverbEncoder).filter { isInstalled(it) }
+        if (variants.isEmpty()) { _error.value = "Brak zainstalowanych modeli"; return }
+        _error.value = null
+        _progress.value = Progress("backup", 0, variants.size.toLong(), "Zapisywanie modeli")
+        scope.launch {
+            try {
+                variants.forEachIndexed { i, v ->
+                    _progress.value = Progress("backup", i.toLong(), variants.size.toLong(), "Kopia: ${v.title}")
+                    ModelArchives.savePublic(context, v, dir(v))
+                }
+            } catch (e: Exception) { _error.value = "Błąd kopii: ${e.message}" }
+            finally { synchronized(this@ModelManager) { _revision.value++; _progress.value = null } }
+        }
+    }
+
+    @Synchronized fun importArchives(uris: List<Uri>) {
+        if (_progress.value != null || uris.isEmpty()) return
+        _error.value = null
+        _progress.value = Progress("import", 0, uris.size.toLong(), "Importowanie modeli")
+        scope.launch {
+            val errors = mutableListOf<String>()
+            for ((i, uri) in uris.withIndex()) {
+                _progress.value = Progress("import", i.toLong(), uris.size.toLong(), "Import modelu ${i + 1}/${uris.size}")
+                try { ModelArchives.restore(context, uri, root) }
+                catch (e: Exception) { errors += (e.message ?: "Nieznany błąd") }
+            }
+            synchronized(this@ModelManager) {
+                if (errors.isNotEmpty()) _error.value = errors.joinToString("\n")
+                _revision.value++; _progress.value = null
             }
         }
     }

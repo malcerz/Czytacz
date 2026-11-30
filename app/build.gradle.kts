@@ -45,8 +45,10 @@ android {
         applicationId = "pl.czytacz"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+        versionCode = runNumber + 2
+        versionName = "0.1.${runNumber + 1}"
+        buildConfigField("String", "BUILD_COMMIT", "\"${System.getenv("GITHUB_SHA")?.take(7) ?: "local"}\"")
         // Phone build is arm64 only; -Pabis=arm64-v8a,x86_64 adds the emulator ABI.
         ndk { abiFilters += ((project.findProperty("abis") as String?)?.split(",") ?: listOf("arm64-v8a")) }
     }
@@ -79,7 +81,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     packaging {
         jniLibs {
             useLegacyPackaging = true

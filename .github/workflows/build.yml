@@ -80,12 +80,28 @@ jobs:
             echo "::warning::APKs use a generated debug key (not stable across runs)."
           fi
 
-      - uses: actions/upload-artifact@v4
+      - name: Name APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          SHA="$(git rev-parse --short HEAD)"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/Czytacz-debug-${GITHUB_RUN_NUMBER}-$SHA.apk"
+          SUFFIX=""
+          if [ -z "${KEYSTORE_FILE:-}" ]; then SUFFIX="-testkey"; fi
+          cp app/build/outputs/apk/release/app-release.apk "dist/Czytacz-release-${GITHUB_RUN_NUMBER}-$SHA$SUFFIX.apk"
+      - name: Upload Release APK (no ZIP)
+        uses: actions/upload-artifact@v7
         with:
-          name: czytacz-apk
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
+          path: dist/Czytacz-release-*.apk
+          archive: false
+          if-no-files-found: error
+      - name: Upload Debug APK (no ZIP)
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/Czytacz-debug-*.apk
+          archive: false
+          if-no-files-found: error
       - name: Remove keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.p12"
