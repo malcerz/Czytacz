@@ -75,6 +75,7 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
     fun download(v: ModelVariant) { app.models.download(v) }
     val importModels = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
+            uris.forEach { uri -> runCatching { app.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
             app.speech.releaseEngine()
             app.models.importArchives(uris)
         }
@@ -88,12 +89,12 @@ fun VoiceSettingsScreen(app: CzytaczApp, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text("Czytacz ${pl.czytacz.BuildConfig.VERSION_NAME} · ${pl.czytacz.BuildConfig.BUILD_COMMIT}", style = MaterialTheme.typography.labelSmall)
             Text("Modele: Pobrane/Czytacz/Modele", style = MaterialTheme.typography.titleSmall)
-            Text("Kopie zostają po odinstalowaniu. Wybierz zapisane pliki ZIP po ponownej instalacji.", style = MaterialTheme.typography.bodySmall)
+            Text("Kopie zostają po odinstalowaniu. Importuj ZIP Czytacza lub oryginalne PTE, ONNX i TAR.BZ2. Dla Reverb zaznacz jednocześnie wszystkie cztery pliki.", style = MaterialTheme.typography.bodySmall)
             if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 TextButton(onClick = { notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) { Text("Zezwól na powiadomienia o pobieraniu") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = progress == null && !voiceCreation.busy, onClick = { importModels.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")) }) { Text("Importuj modele") }
+                OutlinedButton(enabled = progress == null && !voiceCreation.busy, onClick = { importModels.launch(arrayOf("*/*")) }) { Text("Importuj modele") }
                 OutlinedButton(enabled = progress == null && !voiceCreation.busy, onClick = { app.models.backupInstalled() }) { Text("Zapisz kopie") }
             }
             progress?.let {

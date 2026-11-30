@@ -14,6 +14,8 @@ import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 
 /** Durable portable copies in shared Downloads. Native engines use a private extracted working copy. */
 internal object ModelArchives {
@@ -21,7 +23,7 @@ internal object ModelArchives {
     private const val MAX_BYTES = 4L * 1024 * 1024 * 1024
     private const val META = "czytacz-model-id.txt"
 
-    fun savePublic(context: Context, variant: ModelVariant, dir: File) {
+    suspend fun savePublic(context: Context, variant: ModelVariant, dir: File) {
         require(Build.VERSION.SDK_INT >= 29) { "Publiczne kopie wymagają Androida 10 lub nowszego" }
         require(File(dir, ".complete").isFile)
         val resolver = context.contentResolver
@@ -50,7 +52,7 @@ internal object ModelArchives {
         }
     }
 
-    private fun writeArchive(variant: ModelVariant, dir: File, out: OutputStream) {
+    private suspend fun writeArchive(variant: ModelVariant, dir: File, out: OutputStream) {
         ZipOutputStream(out.buffered()).use { zip ->
             zip.setLevel(0)
             zip.putNextEntry(ZipEntry(META))
@@ -60,7 +62,15 @@ internal object ModelArchives {
                 val relative = file.relativeTo(dir).invariantSeparatorsPath
                 require(safeModelFile(dir, relative) == file.canonicalFile)
                 zip.putNextEntry(ZipEntry(relative))
-                file.inputStream().buffered().use { it.copyTo(zip) }
+                file.inputStream().buffered().use { input ->
+                    val buffer = ByteArray(65536)
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        zip.write(buffer, 0, n)
+                    }
+                }
                 zip.closeEntry()
             }
         }
@@ -122,12 +132,12 @@ internal object ModelArchives {
         }
     }
 
-    private fun validate(v: ModelVariant, dir: File) {
+    internal fun validate(v: ModelVariant, dir: File) {
         fun present(f: File) = f.isFile && f.length() > 0
         if (v.files.none { it.extract }) {
             for (f in v.files) {
                 val model = safeModelFile(dir, f.name)
-                require(present(model)) { "Brak pliku undefined" }
+                require(present(model)) { "Brak pliku ${f.name}" }
                 f.sha256?.let { expected ->
                     val digest = MessageDigest.getInstance("SHA-256")
                     model.inputStream().buffered().use { input ->
@@ -135,7 +145,7 @@ internal object ModelArchives {
                         while (true) { val n = input.read(b); if (n < 0) break; digest.update(b, 0, n) }
                     }
                     val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-                    require(actual.equals(expected, true)) { "Nieprawidłowa suma SHA-256: undefined" }
+                    require(actual.equals(expected, true)) { "Nieprawidłowa suma SHA-256: ${f.name}" }
                 }
             }
         } else {

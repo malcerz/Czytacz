@@ -2,6 +2,7 @@ package pl.czytacz.tts
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Job
@@ -87,6 +88,7 @@ class ModelManager(private val context: Context) {
                         check(target.delete()) { "Nie można usunąć archiwum" }
                     }
                 }
+                ModelArchives.validate(v, staging)
                 File(staging, ".complete").writeText("ok")
                 check(!dest.exists() || dest.deleteRecursively()) { "Nie można zastąpić niepełnego modelu" }
                 check(staging.renameTo(dest)) { "Nie można zatwierdzić modelu" }
@@ -126,22 +128,102 @@ class ModelManager(private val context: Context) {
         }
     }
 
+    /** Accept portable archives as well as unchanged vendor files selected together in SAF. */
     @Synchronized fun importArchives(uris: List<Uri>) {
         if (_progress.value != null || uris.isEmpty()) return
         _error.value = null
         _progress.value = Progress("import", 0, uris.size.toLong(), "Importowanie modeli")
         scope.launch {
             val errors = mutableListOf<String>()
-            for ((i, uri) in uris.withIndex()) {
-                _progress.value = Progress("import", i.toLong(), uris.size.toLong(), "Import modelu ${i + 1}/${uris.size}")
-                try { ModelArchives.restore(context, uri, root) }
-                catch (e: Exception) { errors += (e.message ?: "Nieznany błąd") }
-            }
-            synchronized(this@ModelManager) {
-                if (errors.isNotEmpty()) _error.value = errors.joinToString("\n")
-                _revision.value++; _progress.value = null
+            try {
+                val raw = linkedMapOf<String, Uri>()
+                for ((i, uri) in uris.withIndex()) {
+                    _progress.value = Progress("import", i.toLong(), uris.size.toLong(), "Import pliku " + (i + 1) + "/" + uris.size)
+                    try {
+                        val name = displayName(uri)
+                        if (name.endsWith(".zip", true)) ModelArchives.restore(context, uri, root)
+                        else {
+                            require(name !in raw) { "Wybrano dwa pliki o nazwie $name" }
+                            raw[name] = uri
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { errors += (e.message ?: "Nieznany błąd") }
+                }
+                if (raw.isNotEmpty()) {
+                    val variants = ModelCatalog.all + ModelCatalog.reverbEncoder
+                    val selected = variants.filter { v ->
+                        val key = v.program ?: v.files.singleOrNull()?.name
+                        key != null && raw.containsKey(key)
+                    }
+                    val recognized = variants.flatMap { it.files }.map { it.name }.toSet()
+                    raw.keys.filterNot { it in recognized }.forEach { errors += "Nieznany plik: $it" }
+                    if (selected.isEmpty()) errors += "Wskaż plik główny modelu PTE, ONNX lub TAR.BZ2."
+                    for (v in selected) {
+                        try { importRaw(v, raw) }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { errors += v.title + ": " + (e.message ?: "Błąd importu") }
+                    }
+                }
+            } finally {
+                synchronized(this@ModelManager) {
+                    if (errors.isNotEmpty()) _error.value = errors.joinToString("\n")
+                    _revision.value++; _progress.value = null
+                }
             }
         }
+    }
+
+    private fun displayName(uri: Uri): String =
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            ?: error("Nie można odczytać nazwy pliku")
+
+    private suspend fun importRaw(v: ModelVariant, raw: Map<String, Uri>) {
+        if (isInstalled(v)) return
+        val missing = v.files.filter { it.name !in raw }
+        require(missing.isEmpty()) { "Wybierz wszystkie wymagane pliki: " + missing.joinToString { it.name } }
+        val staging = File(root, v.id + ".import-" + java.util.UUID.randomUUID())
+        check(staging.mkdirs()) { "Nie można utworzyć katalogu importu" }
+        val dest = dir(v)
+        try {
+            var done = 0L
+            for (file in v.files) {
+                val target = safeModelFile(staging, file.name)
+                val uri = raw.getValue(file.name)
+                val expectedLength = context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                    ?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+                val input = context.contentResolver.openInputStream(uri) ?: error("Nie można otworzyć " + file.name)
+                var n = 0L
+                input.use { stream ->
+                    target.outputStream().buffered().use { out ->
+                        val buf = ByteArray(65536)
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val count = stream.read(buf)
+                            if (count < 0) break
+                            n += count
+                            require(n <= MAX_DOWNLOAD_BYTES) { "Plik jest zbyt duży" }
+                            out.write(buf, 0, count)
+                            if (n % (1024 * 1024) < count)
+                                _progress.value = Progress("import", done + n, v.sizeBytes, "Import: " + file.name)
+                        }
+                    }
+                }
+                require(n > 0 && (expectedLength == null || expectedLength < 0 || expectedLength == n)) {
+                    "Niekompletny plik " + file.name
+                }
+                done += n
+                if (file.extract) {
+                    _progress.value = Progress("import", done, v.sizeBytes, "Rozpakowywanie " + file.name)
+                    untarBz2(target, staging)
+                    check(target.delete())
+                }
+            }
+            ModelArchives.validate(v, staging)
+            File(staging, ".complete").writeText("ok")
+            check(!dest.exists() || dest.deleteRecursively()) { "Nie można zastąpić niepełnego modelu" }
+            check(staging.renameTo(dest)) { "Nie można zatwierdzić importu" }
+        } finally { staging.deleteRecursively() }
     }
 
     private suspend fun fetch(url: String, target: File, expectedSha256: String?, onProgress: (Long) -> Unit) {
